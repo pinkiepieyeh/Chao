@@ -49,6 +49,24 @@ const triggerUnitEvents=['own_unit_deployed','next_own_unit_deployed','enemy_uni
 export const counterTriggers=body=>Array.isArray(body?.counter_trigger)?body.counter_trigger:body?.counter_trigger==null?[]:[body.counter_trigger];
 const counterAll=(body,allowed)=>{const t=counterTriggers(body);return t.length>0&&t.every(x=>allowed.includes(x));};
 const hasTriggerUnit=(trigger,body)=>trigger==='on_reveal'?!counterTriggers(body).includes('enemy_order_played'):triggerUnitEvents.includes(trigger);
+// #184: the rules text of remove_extrinsic_stats, as the client prints it.
+export function extrinsicStatsText(e,target){
+ const lifetimes=e.durations??['all'],names={battle:'在场期间',end_of_turn:'限时',match:'本局永久'};
+ const which=!lifetimes.length||lifetimes.includes('all')?'':lifetimes.map(d=>names[d]??d).join('、')+'的';
+ const text=e.keep_capacity??true?`使${target}失去${which||'获得的'}属性增益（防御上限不变）`:`使${target}的攻击力和防御力回到卡面值`+(which?`（只清除${which.slice(0,-1)}增益）`:'');
+ return text+(e.clear_stacks?'，并清除获得的层数':'');
+}
+// #175: a cost_above_discarded filter needs a discard of exactly one card before it in the same group.
+function discardBeforeCostFilter(effects,prior=false){
+ let seen=prior;
+ for(const e of effects){
+  if(e.op==='transfer_card'&&e.filter?.cost_above_discarded&&!seen)return false;
+  if(e.op==='choose_effect'){if(!e.options.every(o=>discardBeforeCostFilter(o.effects,seen)))return false;}
+  else if(['if_drawn','if_killed','if_destroyed','schedule'].includes(e.op)&&!discardBeforeCostFilter(branchChildren(e),seen))return false;
+  if(e.op==='discard'&&e.amount===1)seen=true;
+ }
+ return true;
+}
 function extendedSemantics(a,body){
  if(a.event_filter!==undefined&&a.trigger!=='unit_attack_changed')fail('SEMANTIC_VALIDATION_FAILED','事件过滤条件仅用于攻击力变化时。');
  if(a.trigger==='on_keyword_lost'){if(!builtinIds.has(a.keyword_id)||body&&body.kind!=='unit')fail('SEMANTIC_VALIDATION_FAILED','失去词条事件需要单位及有效基础词条。');}else if(a.keyword_id!==undefined)fail('SEMANTIC_VALIDATION_FAILED','事件词条仅用于失去词条时。');
@@ -144,6 +162,7 @@ function extendedSemantics(a,body){
  if(a.trigger==='on_stack_gained'){
   if(!validStackName(a.stack)||body&&body.kind!=='unit')bad('获得层数事件需要单位与明确的层数名称。');
  }else if(a.stack!==undefined)bad('层数名称只用于获得层数事件。');
+ if(!discardBeforeCostFilter(a.effects))bad('“费用高于所弃卡”需要同一效果组先弃置恰好一张手牌。');
  for(const e of a.effects){
   if(e.op==='prepare_counter'&&e.duration==='battle'&&body&&body.kind!=='unit')bad('在场期间的反制预备需要单位。');
   if(e.op==='return_to_hand'&&((e.cost_delta!==undefined)!==(e.duration!==undefined)||e.cost_delta===0))bad('回手费用变化需同时指定非零费用变化和持续时间。');
@@ -158,6 +177,7 @@ function extendedSemantics(a,body){
   }
   if(['shuffle_into_deck','tax_opponent_plays','forbid_deploy','forbid_play','remove_keyword','remove_abilities'].includes(e.op)&&a.trigger==='while_active')bad('洗入牌库、征收费用、禁止出牌和失去词条或能力是一次性效果，不能作为持续光环。');
   if(e.op==='modify_play_cost'&&a.trigger!=='while_active')bad('打出费用修正只能作为持续效果（在场期间）。');
+  if(e.op==='remove_extrinsic_stats'){if(a.trigger==='while_active')bad('清除属性增益是一次性效果，不能作为持续光环。');if(e.durations?.includes('all')&&e.durations.length>1)bad('期限选择“全部”时不能再列其他期限。');}
   if(e.op==='modify_play_cost'&&e.cost_delta===0)bad('费用变化不能为零。');
   if(e.op==='modify_play_cost')for(const k of ['card_name','name_contains'])if(e.filter?.[k]){plainText(e.filter[k],'/filter/'+k);if(e.filter[k]!==e.filter[k].trim())bad('卡名筛选不能带首尾空格。');}
   if(e.op==='modify_hand_cost'&&e.selection==='event_card'&&a.trigger!=='own_counter_returned')bad('事件卡减费仅用于反制返回手牌时。');
@@ -667,6 +687,7 @@ export function rulesText(def) {
       case 'set_stacks': return `${target}${e.stack==='heavy_armor'?'重甲':e.stack+'层数'}设为 ${unitValue(e.amount)?unitValueText(e.amount):e.amount}（${duration}）`;
       case 'modify_operation_cost': return `${target}行动费${e.cost_set!==undefined?'为'+e.cost_set:e.per_stack?`每有1层${unitValueText({stack_count:e.per_stack}).replace(/层数$/,'')}${delta(e.cost_delta)}`:delta(e.cost_delta)}（${duration}）`;
       case 'remove_keyword': return `使${target}失去${keyword(e.keyword_id)?.name??e.keyword_id}`;
+      case 'remove_extrinsic_stats': return extrinsicStatsText(e,target);
       case 'forbid_deploy': return `${e.player==='opponent'?'敌方':'己方'}下个回合不能从手牌部署单位`;
       case 'forbid_play': return `${e.player==='opponent'?'敌方':'己方'}下个回合不能打出${e.card_kinds.map(k=>kindNames[k]).join('或')}`;
       case 'modify_play_cost': return `己方${e.first_each_turn?'每回合打出的第一张':'打出的'}${handFilterText(e.filter??{},keyword,'牌')}费用${e.cost_delta>0?'+':''}${e.cost_delta}（最低0）`;
@@ -707,7 +728,7 @@ export function rulesText(def) {
       case 'transfer_card': {if(e.hand_cost_delta!==undefined){const {hand_cost_delta:d,...plain}=e;return `${effect(plain,ability)}，该牌费用${d>0?'+':''}${d}`;} if(e.reveal!==undefined){const {reveal:n,...plain}=e;return `随机展示${n}张，${effect(plain,ability).replace('手动选择','从中选择')}`;} if(e.from==='opponent'){const {from:_f,...plain}=e;return effect(plain,ability).replace('从当前手牌','从敌方手牌').replace('从己方牌组','从敌方牌组').replace('从己方弃牌区','从敌方弃牌区');} if(e.copy_buff){const {copy_buff:b,...base}=e;return `${effect(base,ability)}，该复制${delta(b.attack_delta)}/${delta(b.health_delta)}（${b.duration==='match'?'永久':'在场期间'}）`;} if(e.entry==='deploy')return `从${e.player==='opponent'?'敌方':'己方'}牌库${e.selection==='chosen'?'由其选择':'随机选择'}${e.amount}张单位，免费部署`; if(e.player==='opponent'){const local={...e};delete local.player;return effect(local,ability).replaceAll('己方','敌方').replace('手动选择','由敌方选择');}if(e.source==='self'&&e.mode==='move')return (e.destination==='hand'?'将阵亡原卡返回己方手牌':'将阵亡原卡放入牌库'+({top:'顶',bottom:'底',random:'随机位置'}[e.deck_position??'random']))+(e.overflow?'；手牌满则改放牌库顶':'');
   if(e.source==='attack_target')return `将被攻击单位的${e.amount}张复制${{hand:'加入手牌',deck:'洗入牌库',support:'召唤至后援线',source_position:'召唤至原位置'}[e.destination]}${e.copy_state==='current_stats'?'（保留当前攻击、防御上限与费用）':''}`;
   if(e.amount?.stat==='selected_destroyed_count')return `从己方弃牌区随机召唤等量${e.filter?.name_contains?`【${e.filter.name_contains}】`:''}单位`;
-  if(e.source==='self'&&!e.filter){const dest={hand:'加入己方手牌',deck:'洗入己方牌库',support:'召唤至己方后援线',source_position:'召唤至原位置'}[e.destination];return `将自身的${e.amount}张复制${dest}${copyInheritanceText(e)}`;}const source={event_card:'触发事件的卡牌',deck:'己方牌组',discard:'己方弃牌区',hand:'当前手牌',self:'本卡',drawn:'本组刚抽到的手牌',starting_deck:'己方起始牌组卡池'}[e.source],dest={hand:'己方手牌',deck:'己方牌组随机位置',support:'己方后援线',source_position:'来源单位原位置'}[e.destination],f=e.filter??{};return `从${source}${e.selection==='highest_cost'?'随机选择费用最高的':e.selection==='random'?'随机选择':e.selection==='chosen'?'手动选择':'按顺序选择'} ${e.amount} 张${f.card_name?`【${f.card_name}】`:''}${f.sin!==undefined?({wrath:'暴怒',lust:'色欲',sloth:'怠惰',gluttony:'暴食',gloom:'忧郁',pride:'傲慢',envy:'嫉妒',null:'无罪孽'}[f.sin]):''}${f.unit_class?unitClassText([f.unit_class]):f.kind==='unit'?'单位':''}${f.faction_id?'（指定阵营）':''}${f.event_faction?'（事件卡同阵营）':''}${f.event_cost_distance!==undefined?`（费用差不超过${f.event_cost_distance}）`:''}卡牌，${e.mode==='copy'?'复制':'移动'}到${dest}${e.mode==='copy'?copyInheritanceText(e):''}${e.fallback_sources?`；无符合牌则依次从${e.fallback_sources.map(s=>({deck:'牌库',discard:'弃牌区',hand:'手牌'})[s]).join('、')}寻找`:''}`;}
+  if(e.source==='self'&&!e.filter){const dest={hand:'加入己方手牌',deck:'洗入己方牌库',support:'召唤至己方后援线',source_position:'召唤至原位置'}[e.destination];return `将自身的${e.amount}张复制${dest}${copyInheritanceText(e)}`;}const source={event_card:'触发事件的卡牌',deck:'己方牌组',discard:'己方弃牌区',hand:'当前手牌',self:'本卡',drawn:'本组刚抽到的手牌',starting_deck:'己方起始牌组卡池'}[e.source],dest={hand:'己方手牌',deck:'己方牌组随机位置',support:'己方后援线',source_position:'来源单位原位置'}[e.destination],f=e.filter??{};return `从${source}${e.selection==='highest_cost'?'随机选择费用最高的':e.selection==='random'?'随机选择':e.selection==='chosen'?'手动选择':'按顺序选择'} ${e.amount} 张${f.card_name?`【${f.card_name}】`:''}${f.sin!==undefined?({wrath:'暴怒',lust:'色欲',sloth:'怠惰',gluttony:'暴食',gloom:'忧郁',pride:'傲慢',envy:'嫉妒',null:'无罪孽'}[f.sin]):''}${f.unit_class?unitClassText([f.unit_class]):f.kind==='unit'?'单位':''}${f.faction_id?'（指定阵营）':''}${f.event_faction?'（事件卡同阵营）':''}${f.event_cost_distance!==undefined?`（费用差不超过${f.event_cost_distance}）`:''}${f.cost_above_discarded?'（费用高于所弃卡）':''}卡牌，${e.mode==='copy'?'复制':'移动'}到${dest}${e.mode==='copy'?copyInheritanceText(e):''}${e.fallback_sources?`；无符合牌则依次从${e.fallback_sources.map(s=>({deck:'牌库',discard:'弃牌区',hand:'手牌'})[s]).join('、')}寻找`:''}`;}
       case 'search_deck': return `从己方牌组将 ${e.amount} 张【${e.card_name}】加入手牌`;
       case 'summon_from_deck': return `从己方牌组召唤 ${e.amount} 张【${e.card_name}】单位到后援线`;
       case 'create_card': { const t = def.tokens.find(t => t.token_id === e.token_id); return `将 ${e.amount} 张【${t.name}】加入${e.player==='owner'?'己方':'敌方'}手牌`; }

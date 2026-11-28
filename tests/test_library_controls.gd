@@ -45,6 +45,8 @@ func _run() -> void:
 	check(app.content.find_child("MainFaction",true,false)==null,"No editing main-nation selector")
 	app._new_deck_dialog()
 	await process_frame
+	# New decks start by picking a faction (the library then shows it and the basic cards).
+	for tile in app.overlay.find_children("Faction_*","Button",true,false).slice(0,1): tile.button_pressed=true
 	var picker=app.overlay.find_child("NewDeckMainSin",true,false)
 	picker.select(1)
 	picker.item_selected.emit(1)

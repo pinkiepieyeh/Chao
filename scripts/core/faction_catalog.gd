@@ -16,6 +16,19 @@ static func parse(raw: Variant) -> Dictionary:
 		result[entry.faction_id]["category"] = entry.get("category", "normal")
 	return result
 
+## The shared basic faction (named 基础) every deck may draw on, or "" when the catalog has none.
+static func basic_id(registry: Dictionary = entries) -> String:
+	for id in registry:
+		if str(registry[id].get("name", "")) == "基础" and not registry[id].get("archived", false): return str(id)
+	return ""
+
+## Factions a new deck can be built for: not archived, not test, sorted by name with the basic one last.
+static func deck_choices(registry: Dictionary = entries) -> Array:
+	var basic := basic_id(registry)
+	var list: Array = registry.values().filter(func(f): return not f.get("archived", false) and not f.get("test", false))
+	list.sort_custom(func(a, b): return (str(a.faction_id) != basic and str(b.faction_id) == basic) or ((str(a.faction_id) == basic) == (str(b.faction_id) == basic) and str(a.name).naturalnocasecmp_to(str(b.name)) < 0))
+	return list
+
 static func info(spec: Dictionary) -> Dictionary:
 	return entries.get(str(spec.get("faction_id", "")), {})
 

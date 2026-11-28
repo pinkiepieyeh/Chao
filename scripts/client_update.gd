@@ -1,8 +1,8 @@
 extends Node
 ## Finds new clients through a signed manifest kept in the GitHub repository and installs them from GitHub Releases.
 ## The manifest is signed with the maintainer's offline key, so write access to the repository alone cannot ship a client.
-const BASE_BUILD := 1500
-const BASE_VERSION := "0.15.0"
+const BASE_BUILD := 1600
+const BASE_VERSION := "0.16.0"
 const MANIFEST := "release/client.json"
 const RELEASES := "https://github.com/xiangwu738-design/Chao/releases"
 const DOWNLOAD_PREFIX := RELEASES + "/download/"
@@ -89,7 +89,7 @@ func _fetch_live2d(folder: String) -> bool:
 	var target := folder.path_join(LIVE2D_FILE)
 	if _valid_file(target, item): return true
 	var part := target + ".part"
-	var result := await _request(item.url, DOWNLOAD_TIMEOUT, int(item.bytes) + 1024, part, 5)
+	var result := await _request(item.url, DOWNLOAD_TIMEOUT, int(item.bytes) + 1024, part, 5, "Live2D 组件", int(item.bytes))
 	if result.is_empty() or result[0] != HTTPRequest.RESULT_SUCCESS or result[1] != 200 or not _valid_file(part, item):
 		DirAccess.remove_absolute(part)
 		return false
@@ -118,13 +118,25 @@ func restart() -> void:
 		status = "无法重新启动，请手动重新打开游戏"
 		changed.emit()
 
-func _process(_delta: float) -> void:
-	if _http != null and busy and _http.get_body_size() > 0:
-		progress = float(_http.get_downloaded_bytes()) / float(_http.get_body_size())
-		status = "正在下载 %d%%" % int(progress * 100.0)
+## The download in progress, as DownloadTracker describes it: label, bytes, speed, time left.
+var download_info: Dictionary = {}
+var _download_id := 0
+var _info_elapsed := 0.0
+
+func _process(delta: float) -> void:
+	if _download_id == 0 or not busy: return
+	_info_elapsed += delta
+	if _info_elapsed < 0.25: return
+	_info_elapsed = 0.0
+	for entry in DownloadTracker.snapshot():
+		if int(entry.id) != _download_id: continue
+		download_info = entry
+		progress = maxf(0.0, float(entry.fraction))
+		status = "正在下载 " + str(entry.label) + " · " + DownloadTracker.describe(entry)
 		changed.emit()
 
-func _request(url: String, timeout: float, limit: int, output: String = "", redirects: int = 0) -> Array:
+## label names the file in the download panel; manifest reads pass none and stay out of it.
+func _request(url: String, timeout: float, limit: int, output: String = "", redirects: int = 0, label: String = "", expected: int = 0) -> Array:
 	_http = HTTPRequest.new()
 	_http.timeout = timeout
 	_http.body_size_limit = limit
@@ -135,7 +147,13 @@ func _request(url: String, timeout: float, limit: int, output: String = "", redi
 		_http.queue_free()
 		_http = null
 		return []
+	if not label.is_empty():
+		_download_id = DownloadTracker.track(_http, label, expected)
+		_info_elapsed = 1.0
 	var response: Array = await _http.request_completed
+	if _download_id != 0: DownloadTracker.finish(_download_id)
+	_download_id = 0
+	download_info = {}
 	_http.queue_free()
 	_http = null
 	return response
@@ -208,12 +226,12 @@ func download() -> void:
 	if target == OS.get_executable_path(): return
 	busy = true
 	progress = 0.0
-	status = "正在下载 0%"
+	status = "正在下载新版本 " + str(available.version)
 	changed.emit()
 	if not _valid_file(target, item):
 		var part := target + ".part"
 		# GitHub serves release assets through a redirect to its file host.
-		var result := await _request(item.url, DOWNLOAD_TIMEOUT, int(item.bytes) + 1024, part, 5)
+		var result := await _request(item.url, DOWNLOAD_TIMEOUT, int(item.bytes) + 1024, part, 5, "新版本 " + str(available.version), int(item.bytes))
 		if result.is_empty() or result[0] != HTTPRequest.RESULT_SUCCESS or result[1] != 200 or not _valid_file(part, item):
 			DirAccess.remove_absolute(part)
 			busy = false

@@ -34,6 +34,8 @@ func _run() -> void:
 	check(app.content.find_child("SavedDecksButton",true,false)!=null,"Dedicated saved deck entry")
 	app._new_deck_dialog()
 	await process_frame
+	# New decks start by picking a faction (the library then shows it and the basic cards).
+	for tile in app.overlay.find_children("Faction_*","Button",true,false).slice(0,1): tile.button_pressed=true
 	var primary: OptionButton=app.overlay.find_child("NewDeckMainSin",true,false)
 	var secondary: OptionButton=app.overlay.find_child("NewDeckAllySin",true,false)
 	var create: Button=app.overlay.find_child("StartDeckBuilding",true,false)

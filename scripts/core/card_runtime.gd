@@ -266,6 +266,26 @@ static func _scoped_effects(effects: Array, trigger: String) -> Array:
 static func effect_leaves(effects: Array) -> Array:
 	return walk_effects(effects).filter(func(e): return not e.op in ["choose_effect","if_drawn","if_killed","if_destroyed","schedule"])
 
+## #184: "使目标失去获得的属性增益（防御上限不变）", with the lifetimes and stacks it names.
+static func extrinsic_stats_text(effect: Dictionary, target: String) -> String:
+	var lifetimes: Array = effect.get("durations", ["all"])
+	var names := {"battle":"在场期间", "end_of_turn":"限时", "match":"本局永久"}
+	var which := "" if lifetimes.is_empty() or "all" in lifetimes else "、".join(PackedStringArray(lifetimes.map(func(d): return names.get(d, d)))) + "的"
+	var text := ("使%s失去%s属性增益（防御上限不变）" % [target, ("获得的" if which.is_empty() else which)]) if effect.get("keep_capacity", true) else ("使%s的攻击力和防御力回到卡面值" % target) + ("（只清除%s增益）" % which.trim_suffix("的") if not which.is_empty() else "")
+	return text + ("，并清除获得的层数" if effect.get("clear_stacks", false) else "")
+
+## #175: a cost_above_discarded filter needs a discard of exactly one card before it in the same group.
+static func _discard_before_cost_filter(effects: Array, prior: bool = false) -> bool:
+	var seen := prior
+	for e in effects:
+		if e.op == "transfer_card" and e.get("filter", {}).get("cost_above_discarded", false) and not seen: return false
+		if e.op == "choose_effect":
+			for option in e.options:
+				if not _discard_before_cost_filter(option.effects, seen): return false
+		elif e.op in ["if_drawn","if_killed","if_destroyed","schedule"] and not _discard_before_cost_filter(branch_children(e), seen): return false
+		if e.op == "discard" and int(e.amount) == 1: seen = true
+	return true
+
 static func _effect_paths(effects: Array) -> Array:
 	var paths: Array = [[]]
 	for e in effects:
@@ -824,6 +844,7 @@ static func rules_text(card: Dictionary) -> String:
 				"set_stacks": effects.append("%s使%s%s设为%s" % [duration, target, "重甲" if effect.stack=="heavy_armor" else effect.stack+"层数", _unit_value_text(effect.amount) if _is_unit_query(effect.amount) else str(int(effect.amount))])
 				"modify_operation_cost": effects.append("%s行动费%s%s" % [target, "为%d"%effect.cost_set if effect.has("cost_set") else ("每有1层%s%+d" % [_unit_value_text({"stack_count":effect.per_stack}).trim_suffix("层数"), effect.cost_delta] if effect.has("per_stack") else "%+d"%effect.cost_delta), "（%s）" % duration if not duration.is_empty() else ""])
 				"remove_keyword": effects.append("使%s失去%s" % [target, keyword_name(effect.keyword_id)])
+				"remove_extrinsic_stats": effects.append(extrinsic_stats_text(effect, target))
 				"destroy": effects.append("消灭%s" % target + ("并收缴（1/1 副本加入己方手牌）" if effect.get("salvage",false) else ""))
 				"pin": effects.append("压制%s（各自后续%d回合结束时解除）" % [target,effect.turns])
 				"suppress": effects.append("抑制%s" % target)
@@ -1101,6 +1122,7 @@ static func _extended_error(a: Dictionary, body: Dictionary = {}) -> String:
 	if a.trigger=="on_stack_gained":
 		if not _stack_name(a.get("stack","")) or not body.is_empty() and body.get("kind")!="unit":return "获得层数事件需要单位与明确层数名称"
 	elif a.has("stack"):return "层数名称只用于获得层数事件"
+	if not _discard_before_cost_filter(a.effects): return "“费用高于所弃卡”需要同一效果组先弃置恰好一张手牌"
 	for e in a.effects:
 		if e.op=="prepare_counter" and e.duration=="battle" and not body.is_empty() and body.get("kind")!="unit": return "在场期间的反制预备需要单位"
 		if e.op == "modify_incoming_damage" and not e.amount is Dictionary and e.amount == 0 and not e.has("multiplier") and not e.get("immune",false): return "受到伤害的变化不能为零"
@@ -1117,6 +1139,9 @@ static func _extended_error(a: Dictionary, body: Dictionary = {}) -> String:
 		if e.op=="transfer_card" and e.has("hand_cost_delta") and (e.destination!="hand" or int(e.hand_cost_delta)==0): return "进入手牌的费用变化需要目的地为手牌且不为零"
 		if e.op in ["shuffle_into_deck","tax_opponent_plays","forbid_deploy","forbid_play","remove_keyword","remove_abilities"] and a.trigger=="while_active":return "洗入牌库、征收费用、禁止出牌和失去词条或能力是一次性效果，不能作为持续光环"
 		if e.op=="modify_play_cost" and a.trigger!="while_active":return "打出费用修正只能作为持续效果（在场期间）"
+		if e.op=="remove_extrinsic_stats":
+			if a.trigger=="while_active": return "清除属性增益是一次性效果，不能作为持续光环"
+			if "all" in e.get("durations",[]) and e.durations.size()>1: return "期限选择“全部”时不能再列其他期限"
 		if e.op=="modify_play_cost" and e.cost_delta==0:return "费用变化不能为零"
 		for k in ["card_name","name_contains"]:
 			if e.op=="modify_play_cost" and e.get("filter",{}).has(k) and (not _plain(e.filter[k]) or e.filter[k]!=e.filter[k].strip_edges()):return "卡名筛选不能带首尾空格"
@@ -1269,6 +1294,7 @@ static func _transfer_text(e: Dictionary) -> String:
 	elif f.has("kind"): filters.append({"unit":"单位","order":"指令","counter":"反制","field":"场地"}.get(f.kind,f.kind))
 	if f.get("event_faction",false): filters.append("与事件卡同阵营")
 	if f.has("event_cost_distance"): filters.append("费用相差不超过%d" % int(f.event_cost_distance))
+	if f.get("cost_above_discarded", false): filters.append("费用高于所弃卡")
 	var fallback := PackedStringArray()
 	for source in e.get("fallback_sources",[]): fallback.append({"deck":"牌库","discard":"弃牌区","hand":"手牌"}[source])
 	var method: String={"chosen":"选择","top":"按顺序","random":"随机","highest_cost":"随机选择费用最高的"}[e.selection]

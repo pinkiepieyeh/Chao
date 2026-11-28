@@ -199,6 +199,26 @@ for(const x of [1,3,10,11]){
  for(const id of ['core.unpinnable','core.poisonous'])add('0150/kw/'+id,{...base('unit'),keywords:[kw(id)]});
  add('0150/aura-keyword',{...base('unit'),abilities:[{trigger:'while_active',premise:{test:'compare',left:{count_units:{side:'ally',keyword_id:'core.guard',adjacent_to:'self'}},cmp:'gte',right:1},effects:[{op:'modify_stats',target:'self',attack_delta:1,health_delta:0,duration:'battle'}]}]});
  add('0150/aura-attack',{...base('unit'),abilities:[{trigger:'while_active',premise:{test:'compare',left:{count_units:{side:'ally',attack:{cmp:'gte',value:3}}},cmp:'gte',right:1},effects:[{op:'modify_stats',target:'self',attack_delta:1,health_delta:0,duration:'battle'}]}]});
+ // 0.16.0: #184 remove_extrinsic_stats, #175 cost_above_discarded.
+ const pick={side:"any",row:"any"};
+ for(const effects of [
+  [{op:"remove_extrinsic_stats",target:"chosen"}],[{op:"remove_extrinsic_stats",target:"chosen",durations:["battle","end_of_turn"]}],
+  [{op:"remove_extrinsic_stats",target:"chosen",durations:["match"],keep_capacity:false,clear_stacks:true}],
+  [{op:"remove_extrinsic_stats",target:"chosen",durations:["all"]}],[{op:"remove_extrinsic_stats",target:"chosen",durations:["all","match"]}],
+  [{op:"remove_extrinsic_stats",target:"chosen",durations:["battle","battle"]}],[{op:"remove_extrinsic_stats",target:"chosen",durations:[]}],
+  [{op:"remove_extrinsic_stats",target:"chosen",durations:["forever"]}],[{op:"remove_extrinsic_stats",target:"own_hq"}],
+ ])add("0160/order/"+JSON.stringify(effects),order(effects,pick));
+ for(const effects of [[{op:"remove_extrinsic_stats",target:"all_enemy_units"}],[{op:"remove_extrinsic_stats",target:"selected_units",keep_capacity:false}]])add("0160/order/"+JSON.stringify(effects),order(effects));
+ add("0160/aura",{...base("unit"),abilities:[{trigger:"while_active",effects:[{op:"remove_extrinsic_stats",target:"all_enemy_units"}]}]});
+ const draw={op:"transfer_card",source:"deck",destination:"hand",mode:"move",selection:"random",amount:1,filter:{cost_above_discarded:true}};
+ const discard={op:"discard",player:"owner",amount:1};
+ for(const [name,effects] of Object.entries({
+  ok:[discard,draw],missing:[draw],late:[draw,discard],two:[{...discard,amount:2},draw],chosen:[{...discard,selection:"chosen"},draw],
+  choice:[{op:"choose_effect",options:[{label:"甲",effects:[discard,draw]},{label:"乙",effects:[{op:"gain_hq_defense",player:"owner",amount:1}]}]}],
+  choice_missing:[{op:"choose_effect",options:[{label:"甲",effects:[draw]},{label:"乙",effects:[discard]}]}],
+  before_choice:[discard,{op:"choose_effect",options:[{label:"甲",effects:[draw]},{label:"乙",effects:[{op:"gain_hq_defense",player:"owner",amount:1}]}]}],
+  false_flag:[{...draw,filter:{cost_above_discarded:false}}],
+ }))add("0160/higher-cost/"+name,order(effects));
 }
 const dir = await mkdtemp(join(tmpdir(), 'frontline-mechanics-parity-'));
 try {

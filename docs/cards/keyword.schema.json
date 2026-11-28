@@ -7801,6 +7801,9 @@
                                   "minItems": 1,
                                   "maxItems": 8,
                                   "uniqueItems": true
+                                },
+                                "cost_above_discarded": {
+                                  "const": true
                                 }
                               },
                               "required": []
@@ -31202,6 +31205,9 @@
                   "minItems": 1,
                   "maxItems": 8,
                   "uniqueItems": true
+                },
+                "cost_above_discarded": {
+                  "const": true
                 }
               },
               "required": []
@@ -52000,6 +52006,9 @@
                   "minItems": 1,
                   "maxItems": 8,
                   "uniqueItems": true
+                },
+                "cost_above_discarded": {
+                  "const": true
                 }
               },
               "required": []

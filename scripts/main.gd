@@ -82,6 +82,8 @@ var library_cost := -1
 var library_show_test := false
 var library_versions: Dictionary = {}
 var library_grid: GridContainer
+## Library cards stretch so each row fills the shelf; recomputed when the shelf is resized.
+var library_card_width := 202.0
 var library_scroll: ScrollContainer
 var deck_scroll: ScrollContainer
 var library_deck_list: VBoxContainer
@@ -177,6 +179,11 @@ func _ready() -> void:
 	resized.connect(_update_screen_margins)
 	_render()
 	ClientUpdate.changed.connect(_update_notice)
+	var downloads := preload("res://scripts/ui/download_hud.gd").new()
+	downloads.name = "DownloadHud"
+	# The battle table keeps its corners for its own controls.
+	downloads.hidden_when = func() -> bool: return page == "battle"
+	add_child(downloads)
 	_startup_begin()
 
 func _process(delta: float) -> void:
@@ -202,11 +209,20 @@ func _update_screen_margins() -> void:
 ## The About page outlives none of its renders, so each render binds its own listener and drops it on exit.
 func _update_controls(parent: Control) -> void:
 	var line := _text(parent, "", 15, GOLD)
+	var bar := ProgressBar.new()
+	bar.name = "UpdateProgress"
+	bar.show_percentage = false
+	bar.max_value = 1.0
+	bar.step = 0.0
+	bar.custom_minimum_size.y = 6
+	parent.add_child(bar)
 	var action := _button(parent, "", func(): ClientUpdate.act(), true)
 	var refresh := func():
 		if not is_instance_valid(line): return
 		var notes := str(ClientUpdate.available.get("notes", "")).strip_edges() if ClientUpdate.newer() else ""
 		line.text = ClientUpdate.status if notes.is_empty() else ClientUpdate.status + "\n" + notes
+		bar.visible = ClientUpdate.busy and not ClientUpdate.download_info.is_empty()
+		bar.value = ClientUpdate.progress
 		action.text = ClientUpdate.action_text()
 		action.disabled = ClientUpdate.busy
 	ClientUpdate.changed.connect(refresh)
@@ -1433,7 +1449,7 @@ func _library() -> void:
 	library_grid.add_theme_constant_override("v_separation", 24)
 	library_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	library_scroll.add_child(library_grid)
-	library_scroll.resized.connect(func(): if is_instance_valid(library_grid): library_grid.columns=maxi(1,int(library_scroll.size.x/222.0)))
+	library_scroll.resized.connect(_fit_library_grid)
 	library_card_nodes.clear()
 	_populate_library()
 	deck_drop = DeckDropScript.new()
@@ -1455,6 +1471,10 @@ func _library() -> void:
 	title.tooltip_text = "命名与保存"
 	library_deck_count = _label(deck_header, "%02d / 40" % store.deck_ids.size(), 17, GOLD)
 	_button(side, "主、副罪孽", _deck_sins_dialog).name="DeckSinsButton"
+	var faction_button := _button(side, "阵营 · 不限", _deck_faction_dialog)
+	faction_button.name = "DeckFactionButton"
+	faction_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	faction_button.clip_text = true
 	var rules_status := _label(side, "", 12, MUTED)
 	rules_status.name="DeckRulesStatus"
 	rules_status.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
@@ -1479,6 +1499,62 @@ func _library() -> void:
 	library_restoring = true
 	_restore_library_scroll(library_scroll, deck_scroll)
 
+## Columns and card width so the cards fill the shelf edge to edge (cards between 176 and 236 px wide).
+func _fit_library_grid() -> void:
+	if not is_instance_valid(library_grid) or not is_instance_valid(library_scroll): return
+	var gap := 20.0
+	var room := library_scroll.size.x - 14.0
+	if room <= 0.0: return
+	var columns := maxi(1, int((room + gap) / (176.0 + gap)))
+	var width := clampf((room - gap * (columns - 1)) / columns, 150.0, 236.0)
+	if columns == library_grid.columns and is_equal_approx(width, library_card_width): return
+	library_grid.columns = columns
+	library_card_width = floorf(width)
+	for column in library_card_nodes.values():
+		column.custom_minimum_size.x = library_card_width
+		column.get_child(0).custom_minimum_size = CardScript.full_size(library_card_width)
+
+## A small lift under the pointer; the halo is the face's own.
+func _lift_card(face: Control, up: bool) -> void:
+	if not is_instance_valid(face): return
+	face.pivot_offset = face.size / 2.0
+	face.z_index = 2 if up else 0
+	var tween := face.create_tween()
+	tween.tween_property(face, "scale", Vector2.ONE * (1.035 if up else 1.0), 0.12).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+
+## "×N" in the top-right corner of a library card that is already in the deck.
+func _deck_badge(face: Control, copies: int) -> void:
+	var badge: Label = face.get_node_or_null("DeckCopies")
+	if copies <= 0:
+		if badge != null: badge.visible = false
+		return
+	if badge == null:
+		badge = Label.new()
+		badge.name = "DeckCopies"
+		badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		badge.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		badge.add_theme_font_size_override("font_size", 15)
+		badge.add_theme_color_override("font_color", Color.WHITE)
+		var box := ChaoUI.style(ChaoUI.CYAN, ChaoUI.CYAN, 0, 4)
+		box.content_margin_left = 9
+		box.content_margin_right = 9
+		box.shadow_color = Color(0, 0, 0, 0.45)
+		box.shadow_size = 4
+		badge.add_theme_stylebox_override("normal", box)
+		badge.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+		badge.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+		badge.offset_right = -8
+		badge.offset_top = 40
+		face.add_child(badge)
+	badge.visible = true
+	badge.text = "×%d" % copies
+
+func _update_library_badges() -> void:
+	for id in library_card_nodes:
+		var column: Control = library_card_nodes[id]
+		if is_instance_valid(column) and column.get_child_count() > 0: _deck_badge(column.get_child(0), store.deck_count(id))
+
 func _restore_library_scroll(shelf: ScrollContainer, deck: ScrollContainer) -> void:
 	# Two layout passes establish the new scroll ranges after a store refresh.
 	await get_tree().process_frame
@@ -1502,7 +1578,23 @@ func _library_card_details_input(event: InputEvent, id: String) -> void:
 
 func _new_deck_dialog(first_card := "") -> void:
 	var panel := _modal("新建牌组")
-	_label(panel,"01  牌组信息    /    02  选牌构筑",12,MUTED)
+	var choices: Array = FactionCatalog.deck_choices(store.factions)
+	_label(panel,("01  选择阵营    /    02  牌组信息    /    03  选牌构筑") if not choices.is_empty() else "01  牌组信息    /    02  选牌构筑",12,MUTED)
+	var chosen := {"faction":""}
+	var tiles: Array = []
+	if not choices.is_empty():
+		_label(panel,"选牌时只显示所选阵营与基础阵营的卡牌。",13,MUTED)
+		var grid := GridContainer.new()
+		grid.name = "NewDeckFactions"
+		grid.columns = 3 if mobile else 4
+		grid.add_theme_constant_override("h_separation", 8)
+		grid.add_theme_constant_override("v_separation", 8)
+		panel.add_child(grid)
+		var counts := _faction_card_counts()
+		var group := ButtonGroup.new()
+		for faction in choices:
+			var tile := _faction_tile(grid, faction, int(counts.get(str(faction.faction_id), 0)), group)
+			tiles.append(tile)
 	var title := _line(panel, "新牌组", "牌组名称")
 	title.name="NewDeckName"
 	title.max_length = 40
@@ -1525,20 +1617,105 @@ func _new_deck_dialog(first_card := "") -> void:
 		var name := title.text.strip_edges()
 		if name.is_empty(): _notify("请输入牌组名称。"); return
 		if primary.selected==0 or secondary.selected==0 or primary.selected==secondary.selected: _notify("请选择两种不同的主罪孽与副罪孽。"); return
-		var result := store.new_local_deck(name, "", ids[primary.selected], ids[secondary.selected])
+		if not choices.is_empty() and str(chosen.faction).is_empty(): _notify("请先选择阵营。"); return
+		var result := store.new_local_deck(name, str(chosen.faction), ids[primary.selected], ids[secondary.selected])
 		if not result.ok: _notify(result.error); return
+		library_faction = ""
+		library_faction_entries = []
 		_close_modal()
 		_navigate("library")
 		if not first_card.is_empty(): _library_add_card(first_card)
 	, true)
 	create.name="StartDeckBuilding"
 	create.disabled=true
+	var refresh_create := func() -> void:
+		create.disabled = primary.selected==0 or secondary.selected==0 or primary.selected==secondary.selected or (not choices.is_empty() and str(chosen.faction).is_empty())
+	for tile in tiles:
+		tile.toggled.connect(func(on: bool):
+			if on: chosen.faction = str(tile.get_meta("faction_id"))
+			refresh_create.call())
 	primary.item_selected.connect(func(index):
 		for i in secondary.item_count: secondary.set_item_disabled(i,i>0 and i==index)
 		if secondary.selected==index: secondary.select(0)
-		create.disabled=index==0 or secondary.selected==0
+		refresh_create.call()
 	)
-	secondary.item_selected.connect(func(index): create.disabled=index==0 or primary.selected==0 or index==primary.selected)
+	secondary.item_selected.connect(func(_index): refresh_create.call())
+
+## Cards each faction can put into a deck (derived and headquarters cards left out).
+func _faction_card_counts() -> Dictionary:
+	var counts := {}
+	for record in store.latest_cards():
+		var definition: Dictionary = record.definition
+		if definition.get("kind") == "hq" or not DeckRules.can_include(definition): continue
+		var id := str(definition.get("faction_id", ""))
+		counts[id] = int(counts.get(id, 0)) + 1
+	return counts
+
+## A selectable faction card: colour bar, icon, name and how many cards it has.
+func _faction_tile(parent: Control, faction: Dictionary, count: int, group: ButtonGroup) -> Button:
+	var tile := Button.new()
+	tile.name = "Faction_" + str(faction.faction_id).left(8)
+	tile.set_meta("faction_id", str(faction.faction_id))
+	tile.toggle_mode = true
+	tile.button_group = group
+	tile.custom_minimum_size = Vector2(150, 64 if not mobile else 72)
+	tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tile.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	tile.clip_text = true
+	var basic := str(faction.faction_id) == FactionCatalog.basic_id(store.factions)
+	tile.text = str(faction.name) + "\n" + ("通用卡池 · %d 张" % count if basic else "%d 张" % count)
+	tile.tooltip_text = str(faction.name) + ("：只用基础牌构筑" if basic else "：本阵营与基础牌")
+	var colour := Color.from_string(str(faction.get("color", "")), Color("52634d"))
+	var states := {"normal":[ChaoUI.SLAB, colour], "hover":[Color("2a2d33f0"), colour.lightened(0.2)], "pressed":[Color("10324af0"), ChaoUI.CYAN], "hover_pressed":[Color("123a56f0"), ChaoUI.CYAN], "focus":[Color(0,0,0,0), Color(0,0,0,0)]}
+	for state in states:
+		var box := ChaoUI.style(states[state][0], states[state][1], 0, 10)
+		box.border_width_left = 5
+		if state in ["pressed", "hover_pressed"]: box.set_border_width_all(2); box.border_width_left = 5
+		if state == "focus": box.draw_center = false
+		box.content_margin_left = 16
+		tile.add_theme_stylebox_override(state, box)
+	tile.add_theme_color_override("font_color", CREAM)
+	tile.add_theme_color_override("font_pressed_color", Color.WHITE)
+	tile.add_theme_color_override("font_hover_pressed_color", Color.WHITE)
+	tile.add_theme_font_size_override("font_size", 15)
+	tile.add_theme_constant_override("icon_max_width", 28)
+	tile.add_theme_constant_override("h_separation", 10)
+	parent.add_child(tile)
+	_load_button_icon(tile, str(faction.get("icon_id", "")))
+	return tile
+
+func _load_button_icon(button: Button, icon_id: String) -> void:
+	if not CardArtCache.valid_id(icon_id): return
+	var texture: Texture2D = await CardArtCache.load_art(icon_id, get_tree())
+	if is_instance_valid(button) and texture != null: button.icon = texture
+
+## Changes the faction the current deck is built for; the library then shows that faction and the basic one.
+func _deck_faction_dialog() -> void:
+	var panel := _modal("牌组阵营")
+	_label(panel,"选牌时只显示所选阵营与基础阵营的卡牌；已放入牌组的卡不会被移除。",13,MUTED)
+	var grid := GridContainer.new()
+	grid.name = "DeckFactions"
+	grid.columns = 3 if mobile else 4
+	grid.add_theme_constant_override("h_separation", 8)
+	grid.add_theme_constant_override("v_separation", 8)
+	panel.add_child(grid)
+	var counts := _faction_card_counts()
+	var group := ButtonGroup.new()
+	var apply := func(id: String) -> void:
+		var error: String = store.select_deck_faction(id)
+		if not error.is_empty(): _notify(error); return
+		store.save_profile()
+		library_faction = ""
+		library_faction_entries = []
+		_update_library_factions()
+		_populate_library()
+		_update_library_deck()
+		_close_modal()
+	for faction in FactionCatalog.deck_choices(store.factions):
+		var tile := _faction_tile(grid, faction, int(counts.get(str(faction.faction_id), 0)), group)
+		tile.button_pressed = str(faction.faction_id) == store.deck_faction
+		tile.pressed.connect(func(): apply.call(str(faction.faction_id)))
+	_button(panel, "不限阵营 · 显示全部卡牌", func(): apply.call("")).name = "DeckFactionAll"
 
 func _deck_sins_dialog() -> void:
 	var panel := _modal("修改牌组罪孽")
@@ -1778,10 +1955,10 @@ func _shared_deck_detail(id: String) -> void:
 
 func _update_library_factions() -> void:
 	if not is_instance_valid(library_faction_picker): return
-	var entries: Array = store.factions.values().filter(func(f): return not f.get("archived", false) and (library_show_test or not f.get("test", false)))
+	var entries: Array = store.factions.values().filter(func(f): return not f.get("archived", false) and (library_show_test or not f.get("test", false)) and store.shows_for_deck({"faction_id":f.faction_id}))
 	entries.sort_custom(func(a, b): return str(a.name).naturalnocasecmp_to(str(b.name)) < 0)
 	var options: Array = entries.map(func(f): return [str(f.faction_id), str(f.name)])
-	options.push_front(["", "全部阵营"])
+	options.push_front(["", "本阵营与基础" if not store.deck_faction.is_empty() else "全部阵营"])
 	if options == library_faction_entries: return
 	library_faction_entries = options
 	library_faction_picker.clear()
@@ -1816,6 +1993,8 @@ func _update_library_deck() -> void:
 	if not is_instance_valid(library_deck_list): return
 	var sins_button := deck_drop.find_child("DeckSinsButton",true,false)
 	if sins_button!=null: sins_button.text=_deck_sin_text(store.main_sin,store.ally_sin)+" · 修改"
+	var faction_button := deck_drop.find_child("DeckFactionButton",true,false)
+	if faction_button!=null: faction_button.text="阵营 · "+(str(store.factions.get(store.deck_faction,{}).get("name","")) if not store.deck_faction.is_empty() else "不限")+" · 修改"
 	var rules_status := deck_drop.find_child("DeckRulesStatus",true,false)
 	if rules_status!=null:
 		var composition: Dictionary=store.deck_composition()
@@ -1835,6 +2014,7 @@ func _update_library_deck() -> void:
 		var hq: Dictionary=store.get_card(store.headquarters_id)
 		library_headquarters.text="总部 · "+str(hq.get("definition",{}).get("name","默认"))
 	library_deck_count.text = "%02d / 40" % store.deck_ids.size()
+	_update_library_badges()
 	var progress:=deck_drop.find_child("DeckProgress",true,false)
 	if progress!=null:progress.value=store.deck_ids.size()
 	if is_instance_valid(library_curve):
@@ -1908,7 +2088,7 @@ func _populate_library() -> void:
 	if not is_instance_valid(library_grid): return
 	var visible_cards: Array = []
 	for latest in store.latest_cards():
-		var entry: Dictionary = store.get_card(str(library_versions.get(store.card_identity(latest), latest.card_id)))
+		var entry: Dictionary = store.get_card(str(library_versions.get(store.card_identity(latest), latest.card_id))) if _developer_mode() else latest
 		if entry.is_empty(): entry = latest
 		if library_series>0 and CardSeries.number(entry)!=library_series: continue
 		var spec: Dictionary = entry.definition
@@ -1917,6 +2097,7 @@ func _populate_library() -> void:
 		if not library_rarity.is_empty() and DeckRules.rarity(spec) != library_rarity: continue
 		if not library_sin.is_empty() and (not SinCatalog.id_of(spec).is_empty() if library_sin=="none" else SinCatalog.id_of(spec)!=library_sin): continue
 		if not library_faction.is_empty() and spec.get("faction_id", "") != library_faction: continue
+		if not store.shows_for_deck(spec): continue
 		# The player's own cards always show; catalog test cards wait for the 测试 switch.
 		if not library_show_test and not entry.get("local_authored", false) and (str(spec.get("faction_id", "")).is_empty() or DeckRules.is_test_faction(store.factions, str(spec.get("faction_id", "")))): continue
 		if library_cost >= 0 and int(spec.cost) != library_cost: continue
@@ -1927,12 +2108,18 @@ func _populate_library() -> void:
 	visible_cards.sort_custom(func(a:Dictionary,b:Dictionary): return str(a.definition.name).naturalnocasecmp_to(str(b.definition.name)) < 0 if library_sort==1 or a.definition.cost==b.definition.cost else a.definition.cost<b.definition.cost)
 	library_count.text = "%d 张卡牌" % visible_cards.size()
 	var ids: Array = visible_cards.map(func(entry): return str(entry.card_id))
+	# Filtered-out cards are only hidden, so switching filters back does not rebuild faces and reload their pictures.
+	var shown := {}
+	for id in ids: shown[id] = true
 	for id in library_card_nodes.keys():
-		if not id in ids:
-			var obsolete: Control = library_card_nodes[id]
-			library_grid.remove_child(obsolete)
-			obsolete.queue_free()
-			library_card_nodes.erase(id)
+		if shown.has(id): continue
+		var obsolete: Control = library_card_nodes[id]
+		if not store.get_card(id).is_empty():
+			obsolete.visible = false
+			continue
+		library_grid.remove_child(obsolete)
+		obsolete.queue_free()
+		library_card_nodes.erase(id)
 	var empty := library_grid.get_node_or_null("EmptyLibrary")
 	if ids.is_empty():
 		if empty == null: _label(library_grid, "暂无匹配卡牌" if not store.cards.is_empty() else "暂无卡牌", 18, MUTED).name = "EmptyLibrary"
@@ -1947,7 +2134,7 @@ func _populate_library() -> void:
 			column = _vbox(library_grid, 8)
 			column.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 			column.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-			column.custom_minimum_size.x = 202
+			column.custom_minimum_size.x = library_card_width
 			var face := CardScript.new()
 			face.spec = store.display_definition(entry)
 			face.drag_payload = {"type":"deck_add","card_id":id} if DeckRules.can_include(entry.definition) else {}
@@ -1959,10 +2146,14 @@ func _populate_library() -> void:
 			face.touch_gate.inspect_requested = func(): _card_details(store.get_card(id))
 			face.drag_started.connect(func(_data): _close_modal(false))
 			column.add_child(face)
-			face.custom_minimum_size = CardScript.full_size(202)
+			face.custom_minimum_size = CardScript.full_size(library_card_width)
+			face.mouse_entered.connect(func(): _lift_card(face, true))
+			face.mouse_exited.connect(func(): _lift_card(face, false))
+			_deck_badge(face, store.deck_count(id))
 			if entry.has("derived_from"): _label(column, "衍生 · 可入组" if DeckRules.can_include(entry.definition) else "衍生 · 不可入组", 12, MUTED)
 			library_card_nodes[id] = column
 		else:
+			column.visible = true
 			var face: CardFace = column.get_child(0)
 			face.drag_payload = {"type":"deck_add","card_id":id} if DeckRules.can_include(entry.definition) else {}
 			face.author_name = store.card_author(entry)
@@ -1973,28 +2164,44 @@ func _populate_library() -> void:
 	if is_instance_valid(library_drop): library_drop.forward_children()
 
 func _card_details(record: Dictionary) -> void:
-	var panel := _modal(str(record.definition.name))
-	var row := _hbox(panel, 24)
-	var face := CardScript.new()
-	face.spec = store.compile_record(record).get("definition",record.definition)
-	face.author_name = store.card_author(record)
-	face.art_id = str(record.get("art", {}).get("id", ""))
-	face.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	face.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_child(face)
-	face.custom_minimum_size = CardScript.full_size(280)
-	var info := _vbox(row, 11)
-	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var definition: Dictionary = record.definition
+	var panel := _modal(str(definition.name), Vector2(1040, 0) if not mobile else Vector2.ZERO)
+	var compiled := store.compile_record(record)
+	var spec: Dictionary = compiled.get("definition", definition)
 	var identity := store.card_identity(record)
 	var latest: Dictionary = record
 	for candidate in store.latest_cards():
 		if store.card_identity(candidate) == identity: latest=candidate
-	_label(info, "卡牌资料", 12, MUTED)
+	# Tags under the title: kind, rarity, sin and faction, each in its own colour.
+	var tags := HFlowContainer.new()
+	tags.add_theme_constant_override("h_separation", 6)
+	tags.add_theme_constant_override("v_separation", 6)
+	panel.add_child(tags)
+	_detail_tag(tags, "%d K · %s" % [int(definition.get("cost", 0)), _kind_name(definition)], Color("3a3f47"))
+	if definition.kind != "hq": _detail_tag(tags, DeckRules.NAMES.get(DeckRules.rarity(definition), "普通"), DeckRules.COLORS.get(DeckRules.rarity(definition), Color("aeb7ad")).darkened(0.35))
+	var sin_id := SinCatalog.id_of(definition)
+	_detail_tag(tags, SinCatalog.label(sin_id) if not sin_id.is_empty() else "无罪孽", SinCatalog.color_for(definition).darkened(0.2) if not sin_id.is_empty() else Color("3a3f47"), SinCatalog.icon(sin_id) if not sin_id.is_empty() else null)
+	var faction: Dictionary = store.factions.get(str(definition.get("faction_id", "")), {})
+	if not faction.is_empty(): _detail_tag(tags, str(faction.name), Color.from_string(str(faction.get("color", "")), Color("52634d")).darkened(0.25))
+	if record.has("derived_from"): _detail_tag(tags, "衍生卡", Color("3a3f47"))
+	var row := _hbox(panel, 26)
+	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var left := _vbox(row, 10)
+	left.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	var face := CardScript.new()
+	face.spec = spec
+	face.author_name = store.card_author(record)
+	face.art_id = str(record.get("art", {}).get("id", ""))
+	face.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	left.add_child(face)
+	face.custom_minimum_size = CardScript.full_size(300 if not mobile else 240)
 	var versions := OptionButton.new()
+	versions.name = "CardVersions"
 	for version in latest.get("available_revisions",range(int(latest.get("revision",1)),0,-1)):
-		versions.add_item("v%d%s" % [version, " · 最新" if version==int(latest.get("revision",1)) else ""],version)
+		versions.add_item("版本 v%d%s" % [version, " · 最新" if version==int(latest.get("revision",1)) else ""],version)
 		if version == int(record.get("revision",1)): versions.select(versions.item_count-1)
-	info.add_child(versions)
+	versions.visible = _developer_mode()
+	left.add_child(versions)
 	versions.item_selected.connect(func(index):
 		var result := await store.load_card_version(latest,versions.get_item_id(index))
 		if not result.ok: _notify(result.error); return
@@ -2002,27 +2209,91 @@ func _card_details(record: Dictionary) -> void:
 		_render()
 		_card_details(result.card)
 	)
-	_rules_info(info,face.spec)
+	var info := _vbox(row, 14)
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	# Rules and glossary scroll on their own, so long cards keep the actions in view.
+	var rules_slab := PanelContainer.new()
+	rules_slab.add_theme_stylebox_override("panel", ChaoUI.slab(Color("ffffff0d"), SinCatalog.color_for(definition) if not sin_id.is_empty() else Color("ffffff40"), 16, "left"))
+	info.add_child(rules_slab)
+	var rules_scroll := ScrollContainer.new()
+	rules_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	rules_slab.add_child(rules_scroll)
+	var rules_box := _vbox(rules_scroll, 8)
+	rules_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_label(rules_box, "规则", 12, MUTED)
+	_rules_info(rules_box, spec)
+	# The panel takes the height of its text, up to a limit past which it scrolls.
+	rules_box.resized.connect(func(): if is_instance_valid(rules_scroll): rules_scroll.custom_minimum_size.y = minf(rules_box.size.y, 330.0 if not mobile else 260.0))
+	# Facts as a two-column table.
+	var facts := GridContainer.new()
+	facts.columns = 2
+	facts.add_theme_constant_override("h_separation", 18)
+	facts.add_theme_constant_override("v_separation", 6)
+	info.add_child(facts)
+	var fact := func(caption: String, value: String) -> void:
+		_label(facts, caption, 13, MUTED)
+		var shown := _label(facts, value, 14, CREAM)
+		shown.clip_text = true
+		shown.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fact.call("携带", "总部 · 单独选择 1 张" if definition.kind=="hq" else ("最多 %d 张 · 牌组中 %d 张" % [DeckRules.limit(definition), store.deck_count(record.card_id)]))
+	fact.call("阵营", str(faction.get("name", "未指定")))
+	fact.call("作者", store.card_author(record))
+	var series := CardSeries.number(record)
+	if series > 0: fact.call("卡包", CardSeries.label(series, store.series_catalog()))
+	if record.has("derived_from"):
+		fact.call("来源", str(record.derived_from.get("name","")))
+		fact.call("入组", "允许加入牌组" if DeckRules.can_include(definition) else "衍生卡 · 不可主动加入牌组")
+	_spacer(info, true)
+	var actions := HFlowContainer.new()
+	actions.add_theme_constant_override("h_separation", 8)
+	actions.add_theme_constant_override("v_separation", 8)
+	info.add_child(actions)
+	if definition.kind=="hq":
+		_button(actions,"设为总部",func(): store.select_headquarters(record.card_id); _close_modal(),true)
+	elif DeckRules.can_include(definition):
+		_button(actions, "加入牌组", func():
+			_close_modal()
+			_library_add_card(str(record.card_id))
+		, true).name = "DetailAddToDeck"
 	var related := preload("res://scripts/ui/related_cards.gd")
-	var compiled := store.compile_record(record)
 	if compiled.get("ok",false) and not related.entries(compiled).is_empty():
-		_button(info,"查看衍生卡",func():
+		_button(actions,"查看衍生卡",func():
 			var container:=_modal("衍生卡")
 			var viewer:=related.new();viewer.parent_card=compiled;viewer.custom_minimum_size=Vector2(850,590);container.add_child(viewer)
 			viewer.closed.connect(func():_card_details(record))
 		)
-	if record.definition.has("veteran"):
-		_button(info,"查看老兵形态",func(): _veteran_details(record))
-	_label(info, "总部 · 单独选择1张" if record.definition.kind=="hq" else "%s · 最多 %d 张" % [DeckRules.NAMES.get(DeckRules.rarity(record.definition),"普通"), DeckRules.limit(record.definition)], 13, GOLD)
-	_label(info, "罪孽 · "+SinCatalog.label(SinCatalog.id_of(record.definition)), 13, MUTED)
-	_label(info, "阵营 · "+str(store.factions.get(str(record.definition.get("faction_id", "")), {}).get("name", "未指定")), 13, MUTED)
-	_label(info, "作者 · "+store.card_author(record), 13, MUTED)
-	if record.has("derived_from"):
-		_label(info, "来源 · "+str(record.derived_from.get("name","")), 13, MUTED)
-		_label(info, "允许加入牌组" if DeckRules.can_include(record.definition) else "衍生卡 · 不可主动加入牌组", 13, GOLD)
-	if record.definition.kind=="hq":
-		_button(info,"设为总部",func(): store.select_headquarters(record.card_id); _close_modal(),true)
-	_button(info, "在卡库中选用", func(): library_versions[identity]=record.card_id; _close_modal(); _render(), true)
+	if definition.has("veteran"):
+		_button(actions,"查看老兵形态",func(): _veteran_details(record))
+	if _developer_mode() and (str(record.card_id) != str(latest.card_id) or library_versions.has(identity)):
+		_button(actions, "在卡库中选用此版本", func(): library_versions[identity]=record.card_id; _close_modal(); _render())
+
+## Developer mode (设置 → 关于) shows debugging controls such as a card's older versions.
+func _developer_mode() -> bool:
+	return str(store.settings.get("developer_mode", "")) == "1"
+
+func _kind_name(definition: Dictionary) -> String:
+	var names := {"infantry":"步兵", "tank":"坦克", "artillery":"炮兵", "fighter":"战斗机", "bomber":"轰炸机", "order":"指令", "counter":"反制", "field":"场地", "hq":"总部"}
+	var key := str(definition.get("unit_class", "")) if definition.get("kind") == "unit" else str(definition.get("kind", ""))
+	return str(names.get(key, "卡牌"))
+
+## A small coloured tag with an optional icon, used under the card details title.
+func _detail_tag(parent: Control, text: String, fill: Color, icon: Texture2D = null) -> void:
+	var tag := PanelContainer.new()
+	var box := ChaoUI.style(fill, fill, 0, 6)
+	box.content_margin_left = 10
+	box.content_margin_right = 10
+	tag.add_theme_stylebox_override("panel", box)
+	parent.add_child(tag)
+	var line := _hbox(tag, 6)
+	if icon != null:
+		var picture := TextureRect.new()
+		picture.texture = icon
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		picture.custom_minimum_size = Vector2(16, 16)
+		line.add_child(picture)
+	_label(line, text, 13, Color.WHITE)
 
 func _keywords() -> void:
 	var top:=_hbox(content);_spacer(top)
@@ -2506,6 +2777,18 @@ func _settings() -> void:
 			var panel:=_panel(body);_label(panel,"巢战",42);_label(panel,ClientUpdate.current_version,18,GOLD)
 			_text(panel,"卡库启动时自动更新，GitHub 连不上时会改用镜像。客户端新版本从 GitHub Releases 下载，安装包经过签名校验。",15,MUTED)
 			_update_controls(panel)
+			var developer:=CheckButton.new()
+			developer.name="DeveloperMode"
+			developer.text="开发者模式"
+			developer.tooltip_text="显示卡牌的历史版本选择等调试功能。"
+			developer.button_pressed=_developer_mode()
+			developer.custom_minimum_size.y=48 if mobile else 32
+			developer.toggled.connect(func(value):
+				store.settings["developer_mode"]="1" if value else ""
+				store.save_profile()
+				if not value:
+					library_versions.clear())
+			panel.add_child(developer)
 			_button(panel,"版本发布页  ↗",func():OS.shell_open(ClientUpdate.RELEASES))
 			_button(panel,"反馈问题  ↗",func():_open_issue("[报错] ","",""))
 			if not mobile:_button(panel,"打开本地档案目录",func():OS.shell_open(ProjectSettings.globalize_path("user://")))

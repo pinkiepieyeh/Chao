@@ -522,7 +522,7 @@ func _merge_counter_layer(layers: Array, layer: Dictionary) -> void:
 	for i in range(layers.size()-1,-1,-1):
 		var old: Dictionary = layers[i]
 		if old.get("stack","") != layer.stack: continue
-		if old.expires_turn != layer.expires_turn or old.get("expires_at_start",false) != layer.get("expires_at_start",false) or old.get("persistent",false) != layer.persistent or old.get("source_card_id","") != layer.get("source_card_id",""): break
+		if old.expires_turn != layer.expires_turn or old.get("expires_at_start",false) != layer.get("expires_at_start",false) or old.get("persistent",false) != layer.persistent or old.get("source_card_id","") != layer.get("source_card_id","") or old.get("innate",false) != layer.get("innate",false): break
 		var low := int(old.amount) if old.mode == "set" else int(old.get("low",0))
 		var high := int(old.amount) if old.mode == "set" else int(old.get("high",99))
 		var offset := 0 if old.mode == "set" else int(old.get("offset",old.get("amount",0)))
@@ -549,6 +549,7 @@ func _custom_stack(unit: Dictionary, effect: Dictionary, context: Dictionary) ->
 	var before := stack_count(unit,effect.stack)
 	var layer := {"modifier_id":int(state.next_modifier_id),"source_card_id":_enhancement_source(context),"source_uid":context.uid,"expires_turn":int(state.turn) if effect.duration == "end_of_turn" else -1,"persistent":effect.duration=="match","stack":effect.stack,"amount":_stack_amount(effect,context),"mode":"set" if effect.op=="set_stacks" else "add"}
 	layer.merge(_effect_expiry(effect.duration,int(context.owner)),true)
+	if context.get("innate", false): layer["innate"] = true
 	state.next_modifier_id += 1
 	_merge_counter_layer(unit.stack_layers,layer)
 	if effect.duration == "match":
@@ -976,6 +977,65 @@ func _suppress(unit: Dictionary) -> void:
 	unit.damage_taken = 0
 	_recompute(unit)
 
+## A layer's content without its id, to pair a unit's match-long layers with the copies kept on its card.
+func _layer_key(layer: Dictionary) -> String:
+	var copy := layer.duplicate(true)
+	copy.erase("modifier_id")
+	return JSON.stringify(copy, "", true)
+
+## Strips the stat layers a unit has gained (#184): keywords, abilities, auras and keyword bonuses stay; stacks only
+## with clear_stacks, and never the ones its printed card gives. durations picks which lifetimes go: battle, end_of_turn
+## (every timed layer) and match. Current defence never rises and never drops below what the cleared unit would have;
+## keep_capacity keeps the maximum it had before.
+func _remove_extrinsic_stats(unit: Dictionary, effect: Dictionary) -> void:
+	var durations: Array = effect.get("durations", ["all"])
+	var every := durations.is_empty() or "all" in durations
+	var hp_before := int(unit.hp)
+	var max_before := int(unit.max_hp)
+	var buckets: Array = ["modifiers"] + (["stack_layers"] if effect.get("clear_stacks", false) else [])
+	for bucket in buckets:
+		var saved := {}
+		for entry in unit.card.get("match_layers", []):
+			if entry.bucket == bucket:
+				var saved_key := _layer_key(entry.layer)
+				saved[saved_key] = int(saved.get(saved_key, 0)) + 1
+		var kept: Array = []
+		var removed := {}
+		var removed_any_match := false
+		for layer in unit.get(bucket, []):
+			var timed := int(layer.get("expires_turn", -1)) >= 0
+			var key := _layer_key(layer)
+			var permanent: bool = not timed and (int(saved.get(key, 0)) > 0 or layer.get("persistent", false))
+			if permanent and int(saved.get(key, 0)) > 0: saved[key] = int(saved[key]) - 1
+			var lifetime := "end_of_turn" if timed else "match" if permanent else "battle"
+			if layer.get("innate", false) or not (every or lifetime in durations):
+				kept.append(layer)
+				continue
+			if permanent:
+				removed[key] = int(removed.get(key, 0)) + 1
+				removed_any_match = true
+		unit[bucket] = kept
+		if removed_any_match and unit.card.has("match_layers"):
+			var remaining: Array = []
+			for entry in unit.card.match_layers:
+				var entry_key := _layer_key(entry.layer) if entry.bucket == bucket else ""
+				if entry.bucket == bucket and int(removed.get(entry_key, 0)) > 0:
+					removed[entry_key] = int(removed[entry_key]) - 1
+				# Merged stack counters no longer pair by content; a cleared match lifetime drops the gained ones.
+				elif entry.bucket == bucket and bucket == "stack_layers" and not entry.layer.get("innate", false): pass
+				else: remaining.append(entry)
+			unit.card.match_layers = remaining
+	_recompute(unit)
+	if effect.get("keep_capacity", true) and int(unit.max_hp) < max_before:
+		unit.modifiers.append({"modifier_id":int(state.next_modifier_id), "source_card_id":"", "source_uid":-1, "source_name":"保持防御上限", "expires_turn":-1, "attack_delta":0, "health_delta":max_before - int(unit.max_hp), "health_mode":"max_only"})
+		state.next_modifier_id += 1
+		_recompute(unit)
+	var ceiling := int(unit.max_hp) - int(unit.get("capacity_only", 0)) + int(unit.get("damage_baseline", 0))
+	var target := mini(hp_before, ceiling)
+	unit.damage_taken = maxi(int(unit.max_hp) - int(unit.get("capacity_only", 0)) + int(unit.get("damage_baseline", 0)) - target, int(unit.get("damage_baseline", 0)) - int(unit.get("capacity_only", 0)))
+	_recompute(unit)
+	_log("%s 失去获得的属性增益" % _unit_definition(unit).name)
+
 func _leave_battlefield(unit: Dictionary, return_hand: bool, cost_effect: Dictionary = {}, cost_context: Dictionary = {}) -> void:
 	if return_hand:
 		_self_departure_event(unit,"own_unit_returned")
@@ -1053,6 +1113,8 @@ func _generated_card(parent: Dictionary, token_id: String, creator_uid: int = -1
 
 func _initialize_innate_rules(unit: Dictionary, restoring: bool = false) -> void:
 	var context := _context(unit.owner, unit.uid, unit.card)
+	# Layers from the printed card are marked, so clearing gained stats or stacks (#184) leaves them alone.
+	context["innate"] = true
 	for ability in unit.card.definition.abilities:
 		if ability.trigger != "on_play": continue
 		for rule in ability.effects:
@@ -2057,6 +2119,7 @@ func _effect(effect: Dictionary, context: Dictionary) -> void:
 		var player: Dictionary = state.players[affected]
 		if effect.op == "discard":
 			context.erase("discarded_name")
+			context.erase("discarded_cost")
 			var held: Array = _held_cards(affected).filter(func(entry): return _card_filter(entry.card,effect.get("filter",{})))
 			for i in mini(int(effect.amount),held.size()):
 				var index := _choose_card(affected,held.map(func(entry):return entry.card),context,"discard") if effect.get("selection","random") == "chosen" else _random_index(held.size())
@@ -2068,6 +2131,7 @@ func _effect(effect: Dictionary, context: Dictionary) -> void:
 				entry.card.erase("hand_cost_layers")
 				state.discard.append({"owner":affected,"card":entry.card})
 				context["discarded_name"] = entry.card.definition.name
+				context["discarded_cost"] = int(entry.card.definition.cost)
 				_stat("discard",affected,entry.card)
 		elif effect.op == "gain_hq_defense":
 			player.max_hp += clampi(int(effect.amount), 0, 10)
@@ -2210,6 +2274,7 @@ func _effect(effect: Dictionary, context: Dictionary) -> void:
 									unit.equipment_sources.remove_at(i)
 									break
 				"suppress": _suppress(unit)
+				"remove_extrinsic_stats": _remove_extrinsic_stats(unit, effect)
 				"repair": unit.damage_taken = int(unit.get("damage_baseline",0))-int(unit.get("capacity_only",0))
 				"pin":
 					if _has_keyword(unit, "core.unpinnable"): continue
@@ -2244,6 +2309,7 @@ func _effect(effect: Dictionary, context: Dictionary) -> void:
 						return
 					var layer := {"modifier_id": int(state.next_modifier_id), "source_card_id":_enhancement_source(context),"source_uid": context.uid, "source_name": _source_name(context), "expires_turn": int(state.turn) if effect.duration == "end_of_turn" else -1}
 					layer.merge(_effect_expiry(effect.duration,int(context.owner)),true)
+					if context.get("innate", false): layer["innate"] = true
 					state.next_modifier_id += 1
 					if effect.op == "swap_stats":
 						# Read both displayed values before changing either. Account for
@@ -2957,6 +3023,8 @@ func _transfer_matches(card: Dictionary, f: Dictionary, context: Dictionary, sum
 	var event: Dictionary=context.get("event_card",{}).get("definition",{})
 	if f.get("event_faction",false) and (not event.has("faction_id") or d.get("faction_id")!=event.faction_id): return false
 	if f.has("event_cost_distance") and (event.is_empty() or absi(int(d.cost)-int(event.cost))>int(f.event_cost_distance)): return false
+	# #175: only cards that cost more than the one this effect group discarded; nothing when nothing was discarded.
+	if f.get("cost_above_discarded", false) and (not context.has("discarded_cost") or int(d.cost) <= int(context.discarded_cost)): return false
 	return true
 
 func _transfer_pool(region: String, effect: Dictionary, context: Dictionary) -> Array:

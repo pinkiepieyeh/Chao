@@ -29,13 +29,15 @@ var headquarters_id := ""
 var main_sin := ""
 var ally_sin := ""
 var main_faction_id := ""
+## The faction a deck was started for: the library shows only its cards and the basic ones. Empty shows everything.
+var deck_faction := ""
 var ally_faction_id := ""
 var local_decks: Array = []
 var active_deck_id := ""
 var deck_name := "新牌组"
 var deck_publish_pending: Dictionary = {}
 var _deck_publish_busy := false
-var settings := {"backend_url":DEFAULT_SERVER,"api_token":"","player_name":"指挥官","owner_id":""}
+var settings := {"backend_url":DEFAULT_SERVER,"api_token":"","player_name":"指挥官","owner_id":"","developer_mode":""}
 var online := false
 var model_configured := false
 var connection_note := "正在连接"
@@ -158,6 +160,20 @@ func select_deck_sins(primary: String, secondary: String) -> String:
 	deck_edited.emit()
 	return ""
 
+## Changes the faction the current deck is built for; empty shows every faction again.
+func select_deck_faction(id: String) -> String:
+	if not id.is_empty() and not factions.has(id): return "请选择已登记的阵营。"
+	deck_faction = id
+	if not id.is_empty(): main_faction_id = id
+	deck_edited.emit()
+	return ""
+
+## Whether a card belongs in the library while the deck is built for deck_faction: that faction, the basic one, or none.
+func shows_for_deck(definition: Dictionary) -> bool:
+	if deck_faction.is_empty() or not factions.has(deck_faction): return true
+	var id := str(definition.get("faction_id", ""))
+	return id.is_empty() or id == deck_faction or id == FactionCatalog.basic_id(factions)
+
 func select_factions(main_id: String, _ally_id: String) -> void:
 	main_faction_id = main_id
 	ally_faction_id = ""
@@ -189,6 +205,7 @@ func _load_profile() -> void:
 	main_sin = str(data.get("main_sin", "")) if data.get("main_sin") is String and SinCatalog.valid(data.main_sin) else ""
 	ally_sin = str(data.get("ally_sin", "")) if data.get("ally_sin") is String and _valid_deck_sins(main_sin, data.ally_sin) else ""
 	main_faction_id = str(data.get("main_faction_id", ""))
+	deck_faction = str(data.get("deck_faction", ""))
 	headquarters_id = str(data.get("headquarters_id", ""))
 	ally_faction_id = ""
 	if data.get("content_catalogs") is Dictionary: _content_catalogs = data.content_catalogs
@@ -264,7 +281,7 @@ func save_profile() -> bool:
 	if file == null:
 		message.emit("无法保存本地档案，请检查目录权限。")
 		return false
-	file.store_string(JSON.stringify({"series_catalogs":_series_catalogs,"catalog_fingerprints":_catalog_fingerprints,"content_catalogs":_content_catalogs,"cards":cards,"keyword_definitions":keyword_definitions,"deck_ids":deck_ids,"headquarters_id":headquarters_id,"faction_catalogs":_faction_catalogs,"main_sin":main_sin,"ally_sin":ally_sin,"main_faction_id":main_faction_id,"ally_faction_id":ally_faction_id,"local_decks":local_decks,"active_deck_id":active_deck_id,"deck_name":deck_name,"deck_publish_pending":deck_publish_pending,"settings":settings,"pending_sync":pending_sync,"sync_outbox":_outbox,"credentials":_credentials,"keyword_archive":_keyword_archive,"keyword_catalogs":_catalogs,"sync_after":_sync_after,"catalog_version":catalog_version,"catalog_etags":catalog_etags,"verified_records":_record_fingerprints(),"display_cache":_saved_displays()},"\t"))
+	file.store_string(JSON.stringify({"series_catalogs":_series_catalogs,"catalog_fingerprints":_catalog_fingerprints,"content_catalogs":_content_catalogs,"cards":cards,"keyword_definitions":keyword_definitions,"deck_ids":deck_ids,"headquarters_id":headquarters_id,"faction_catalogs":_faction_catalogs,"main_sin":main_sin,"ally_sin":ally_sin,"main_faction_id":main_faction_id,"ally_faction_id":ally_faction_id,"deck_faction":deck_faction,"local_decks":local_decks,"active_deck_id":active_deck_id,"deck_name":deck_name,"deck_publish_pending":deck_publish_pending,"settings":settings,"pending_sync":pending_sync,"sync_outbox":_outbox,"credentials":_credentials,"keyword_archive":_keyword_archive,"keyword_catalogs":_catalogs,"sync_after":_sync_after,"catalog_version":catalog_version,"catalog_etags":catalog_etags,"verified_records":_record_fingerprints(),"display_cache":_saved_displays()},"\t"))
 	file.flush()
 	var err := file.get_error()
 	file.close()
@@ -593,8 +610,10 @@ func _apply_content_lifecycle(snapshot: Variant) -> void:
 		deck_publish_pending={}
 		message.emit("已移除服务器彻底删除的卡牌，请检查受影响的牌组。")
 	if content_status("factions",main_faction_id).get("deleted",false): main_faction_id=""
+	if content_status("factions",deck_faction).get("deleted",false): deck_faction=""
 	for deck in local_decks:
 		if content_status("factions",str(deck.get("main_faction_id",""))).get("deleted",false): deck.main_faction_id=""
+		if content_status("factions",str(deck.get("deck_faction",""))).get("deleted",false): deck.deck_faction=""
 	for digest in _keyword_archive.keys():
 		if content_status("keywords",str(_keyword_archive[digest].definition.id)).get("deleted",false):
 			var retained := false
@@ -670,9 +689,30 @@ func card_author(record: Dictionary) -> String:
 	var author: Variant = record.get("author")
 	return str(author.get("name", "未署名")) if author is Dictionary else (str(settings.player_name) if record.get("local_only", false) else "未署名")
 
+## card_id -> position in cards. The library looks up every card on each filter change, so a scan per lookup was quadratic.
+var _card_index: Dictionary = {}
+var _card_index_of: Array = []
+var _card_index_shape := ""
+
+func _cards_shape() -> String:
+	return "%d|%s|%s" % [cards.size(), str(cards[0].get("card_id", "")) if not cards.is_empty() else "", str(cards[-1].get("card_id", "")) if not cards.is_empty() else ""]
+
+func _index_cards() -> void:
+	_card_index.clear()
+	for index in cards.size():
+		var key := str(cards[index].card_id)
+		if not _card_index.has(key): _card_index[key] = index
+	_card_index_of = cards
+	_card_index_shape = _cards_shape()
+
 func get_card(id: String) -> Dictionary:
-	for record in cards:
-		if str(record.card_id) == id: return record
+	var index: int = _card_index.get(id, -1)
+	if index >= 0 and index < cards.size() and str(cards[index].card_id) == id: return cards[index]
+	# A stale position, or a list that was replaced or grew or shrank since the index was built: index again.
+	if index >= 0 or not is_same(_card_index_of, cards) or _card_index_shape != _cards_shape():
+		_index_cards()
+		index = _card_index.get(id, -1)
+		if index >= 0: return cards[index]
 	return {}
 
 func deck_count(id: String) -> int:
@@ -790,7 +830,7 @@ func save_local_deck(title: String, as_copy: bool = false) -> Dictionary:
 	if entry.is_empty():
 		entry = {"id":uuid()}
 		local_decks.append(entry)
-	entry.merge({"name":title,"cards":deck_ids.duplicate(),"headquarters_id":headquarters_id,"main_sin":main_sin,"ally_sin":ally_sin,"main_faction_id":main_faction_id,"ally_faction_id":ally_faction_id,"updated_at":Time.get_datetime_string_from_system(true)}, true)
+	entry.merge({"name":title,"cards":deck_ids.duplicate(),"headquarters_id":headquarters_id,"main_sin":main_sin,"ally_sin":ally_sin,"main_faction_id":main_faction_id,"ally_faction_id":ally_faction_id,"deck_faction":deck_faction,"updated_at":Time.get_datetime_string_from_system(true)}, true)
 	active_deck_id = entry.id
 	deck_name = title
 	if not save_profile():
@@ -803,19 +843,19 @@ func save_local_deck(title: String, as_copy: bool = false) -> Dictionary:
 func _stash_working_deck() -> void:
 	if deck_ids.is_empty() and headquarters_id.is_empty(): return
 	var saved := local_deck(active_deck_id)
-	if not saved.is_empty() and saved.cards == deck_ids and saved.get("headquarters_id","")==headquarters_id and saved.name == deck_name and saved.get("main_sin", "") == main_sin and saved.get("ally_sin", "") == ally_sin and saved.get("main_faction_id", "") == main_faction_id and saved.get("ally_faction_id", "") == ally_faction_id: return
+	if not saved.is_empty() and saved.cards == deck_ids and saved.get("headquarters_id","")==headquarters_id and saved.name == deck_name and saved.get("main_sin", "") == main_sin and saved.get("ally_sin", "") == ally_sin and saved.get("main_faction_id", "") == main_faction_id and saved.get("ally_faction_id", "") == ally_faction_id and saved.get("deck_faction", "") == deck_faction: return
 	# Loading another deck must never discard the currently edited draft.
-	local_decks.append({"id":uuid(),"name":deck_name + " · 草稿","cards":deck_ids.duplicate(),"headquarters_id":headquarters_id,"main_sin":main_sin,"ally_sin":ally_sin,"main_faction_id":main_faction_id,"ally_faction_id":ally_faction_id,"updated_at":Time.get_datetime_string_from_system(true)})
+	local_decks.append({"id":uuid(),"name":deck_name + " · 草稿","cards":deck_ids.duplicate(),"headquarters_id":headquarters_id,"main_sin":main_sin,"ally_sin":ally_sin,"main_faction_id":main_faction_id,"ally_faction_id":ally_faction_id,"deck_faction":deck_faction,"updated_at":Time.get_datetime_string_from_system(true)})
 
 func load_local_deck(id: String) -> Dictionary:
 	var entry := local_deck(id)
 	if entry.is_empty(): return _error("本地牌组不存在。")
 	if entry.cards.any(func(key): return get_card(key).is_empty()): return _error("牌组缺少卡牌版本，当前牌组未更改。")
-	return _switch_deck(entry.cards, entry.name, entry.id, str(entry.get("main_faction_id", "")), str(entry.get("ally_faction_id", "")), str(entry.get("headquarters_id", "")), str(entry.get("main_sin", "")), str(entry.get("ally_sin", "")))
+	return _switch_deck(entry.cards, entry.name, entry.id, str(entry.get("main_faction_id", "")), str(entry.get("ally_faction_id", "")), str(entry.get("headquarters_id", "")), str(entry.get("main_sin", "")), str(entry.get("ally_sin", "")), str(entry.get("deck_faction", "")))
 
-func _switch_deck(ids: Array, title: String, id: String, main_id := "", ally_id := "", hq_id := "", sin_id := "", ally_sin_id := "") -> Dictionary:
+func _switch_deck(ids: Array, title: String, id: String, main_id := "", ally_id := "", hq_id := "", sin_id := "", ally_sin_id := "", faction := "") -> Dictionary:
 	if not _valid_deck_sins(sin_id, ally_sin_id): return _error("罪孽选择无效。")
-	var before := {"decks":local_decks.duplicate(true),"ids":deck_ids.duplicate(),"name":deck_name,"id":active_deck_id,"main":main_faction_id,"sin":main_sin,"ally_sin":ally_sin,"ally":ally_faction_id,"headquarters":headquarters_id,"pending":deck_publish_pending.duplicate(true)}
+	var before := {"decks":local_decks.duplicate(true),"ids":deck_ids.duplicate(),"name":deck_name,"id":active_deck_id,"main":main_faction_id,"sin":main_sin,"ally_sin":ally_sin,"ally":ally_faction_id,"headquarters":headquarters_id,"pending":deck_publish_pending.duplicate(true),"faction":deck_faction}
 	if not hq_id.is_empty() and get_card(hq_id).get("definition",{}).get("kind")!="hq": return _error("总部版本缺失。")
 	_stash_working_deck()
 	main_sin=sin_id
@@ -826,6 +866,7 @@ func _switch_deck(ids: Array, title: String, id: String, main_id := "", ally_id 
 	active_deck_id = id
 	main_faction_id = main_id
 	ally_faction_id = ""
+	deck_faction = faction if factions.has(faction) else ""
 	_follow_latest_decks()
 	_infer_deck_factions()
 	if not save_profile():
@@ -837,6 +878,7 @@ func _switch_deck(ids: Array, title: String, id: String, main_id := "", ally_id 
 		ally_sin = before.ally_sin
 		main_faction_id = before.main
 		ally_faction_id = before.ally
+		deck_faction = before.faction
 		headquarters_id = before.headquarters
 		deck_publish_pending = before.pending
 		return _error("无法保存切换后的牌组。")
@@ -847,7 +889,7 @@ func new_local_deck(title := "新牌组", main_id := "", sin_id := "", ally_sin_
 	if not main_id.is_empty() and not factions.has(main_id): return _error("请选择已登记的主国。")
 	title = title.strip_edges()
 	if title.is_empty() or title.length()>40 or title.contains("\n") or title.contains("\r"): return _error("牌组名称需为 1 至 40 个字符。")
-	return _switch_deck([], title, uuid(), main_id, "", "", sin_id, ally_sin_id)
+	return _switch_deck([], title, uuid(), main_id, "", "", sin_id, ally_sin_id, main_id)
 
 func rename_local_deck(id: String, title: String) -> Dictionary:
 	title=title.strip_edges()
@@ -1192,7 +1234,9 @@ func _fetch_catalog_from(root: String, timeout: float) -> Dictionary:
 	if http.request(root + "data/catalog.json", headers) != OK:
 		http.queue_free()
 		return _error("无法发起请求。")
+	var tracked := DownloadTracker.track(http, "卡库")
 	var response: Array = await http.request_completed
+	DownloadTracker.finish(tracked)
 	http.queue_free()
 	if response[0] != HTTPRequest.RESULT_SUCCESS or not int(response[1]) in [200, 304]: return _error("卡库地址暂不可用。", int(response[1]))
 	var etag := ""
