@@ -28,3 +28,24 @@ recordings or claim authorship. These are arrangements, not official recordings.
 The full tracks were gain-balanced, given short boundary fades and encoded as
 Ogg Vorbis. The game crossfades on scene changes and softly restarts at the end.
 Conversion: tools/prepare_touhou_audio.py.
+
+## Sound presets (0.17.0) — all CC0 1.0
+
+Built into assets/audio/presets by tools/audio/build_presets.mjs (trimmed, faded,
+loudness-normalised). Sources:
+
+- Kenney — Sci-Fi Sounds (laser, explosions, impactMetal, forceField) and Digital Audio
+  (powerUp, phaserDown, zap). https://kenney.nl  ·  https://opengameart.org/content/sci-fi-sounds
+  ·  https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- rubberduck — 25 CC0 bang / firework SFX (rifle, pistol, machine gun, cannon, artillery, firework),
+  100 CC0 SFX (slam, machine, gong), 50 CC0 Sci-Fi SFX (teleport, summon).
+  https://opengameart.org/content/25-cc0-bang-firework-sfx  ·  https://opengameart.org/content/100-cc0-sfx
+  ·  https://opengameart.org/content/50-cc0-sci-fi-sfx
+- Kurt — Gunshots (musket). https://opengameart.org/content/gunshots
+- thimras — Cannon fire, Cannon hit (heavy gun, shell impact). https://opengameart.org/content/cannon-fire
+  ·  https://opengameart.org/content/cannon-hit
+- joth — Chunky Explosion (explosion heavy). https://opengameart.org/content/chunky-explosion
+- Spring Spring — Mechanical Explosion (bomb). https://opengameart.org/content/mechanical-explosion
+- qubodup — Rocket launch (rocket). https://opengameart.org/content/rocket-launch
+
+Battle effect sprites (assets/vfx): Kenney Particle Pack, CC0 1.0. https://kenney.nl/assets/particle-pack

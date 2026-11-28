@@ -219,6 +219,9 @@ for(const x of [1,3,10,11]){
   before_choice:[discard,{op:"choose_effect",options:[{label:"甲",effects:[draw]},{label:"乙",effects:[{op:"gain_hq_defense",player:"owner",amount:1}]}]}],
   false_flag:[{...draw,filter:{cost_above_discarded:false}}],
  }))add("0160/higher-cost/"+name,order(effects));
+ // 0.17.0: sound slots take a built-in preset or an uploaded hash.
+ for(const [name,sounds] of Object.entries({preset:{attack:"builtin:cannon",death:"builtin:explosion_large"},hash:{attack:"a".repeat(64)},unknown:{attack:"builtin:nope"},prefix:{attack:"builtin:"},mixed:{play:"builtin:summon",damage:"b".repeat(64)}}))
+  add("0170/sounds/"+name,{...base("unit"),media:{sounds}});
 }
 const dir = await mkdtemp(join(tmpdir(), 'frontline-mechanics-parity-'));
 try {

@@ -201,6 +201,7 @@ func present_snapshot(next: Dictionary, online: bool, hand: String, unit: int) -
 	for event in next.get("presentation_events",[]):
 		if int(event.id)>last_event_id: events.append(event)
 		last_event_id = maxi(last_event_id,int(event.id))
+	var status: Array = [] if opening or state.is_empty() else status_changes(state,next)
 	state = next.duplicate(true)
 	_refresh_rules()
 	input_locked = true
@@ -227,7 +228,7 @@ func present_snapshot(next: Dictionary, online: bool, hand: String, unit: int) -
 	input_locked = true
 	presentation.size = layout_size
 	var pile: Control = visual_props["deck"]
-	var draw_context := {"enabled":not opening,"sin":str(state.players[me].get("main_sin","")),"deck":Rect2(pile.position+Vector2(8,2),pile.size-Vector2(10,18)),"hidden":[]}
+	var draw_context := {"enabled":not opening,"sin":str(state.players[me].get("main_sin","")),"deck":Rect2(pile.position+Vector2(8,2),pile.size-Vector2(10,18)),"hidden":[],"status":status}
 	var audio := Audio.service(self)
 	if not opening and (audio == null or audio.preferences.animations):
 		for prop in visual_props.values():
@@ -236,6 +237,38 @@ func present_snapshot(next: Dictionary, online: bool, hand: String, unit: int) -
 			draw_context.hidden.append({"node":prop,"fresh":prior.is_empty(),"start":prior.get("position",layout_size-draw_context.deck.get_center()-prop.size*0.5),"rotation":prior.get("rotation",0.22)})
 	presentation.play(events,visual_faces,old,removed,me,draw_context)
 	_character_reactions(events)
+
+## Visible gains and losses between two public snapshots, for battle effects.
+## Damage and repairs have their own events; this covers stats, keywords, armor and suppression.
+static func status_changes(before: Dictionary, after: Dictionary) -> Array:
+	var result: Array = []
+	var old_units: Dictionary = {}
+	for unit in before.get("units",[]): old_units[int(unit.uid)] = unit
+	for unit in after.get("units",[]):
+		var uid := int(unit.uid)
+		if not old_units.has(uid): continue
+		var old: Dictionary = old_units[uid]
+		var key := "u:%d" % uid
+		if unit.get("suppressed",false) and not old.get("suppressed",false):
+			result.append({"key":key,"cue":"suppress"})
+			continue
+		var gained := int(unit.get("attack",0))-int(old.get("attack",0))+int(unit.get("max_hp",0))-int(old.get("max_hp",0))
+		var up := int(unit.get("attack",0))>int(old.get("attack",0)) or int(unit.get("max_hp",0))>int(old.get("max_hp",0))
+		var down := int(unit.get("attack",0))<int(old.get("attack",0)) or int(unit.get("max_hp",0))<int(old.get("max_hp",0))
+		if up and gained >= 0: result.append({"key":key,"cue":"buff"})
+		elif down: result.append({"key":key,"cue":"debuff"})
+		var known: Dictionary = {}
+		for layer in old.get("grants",[]): known[int(layer.get("modifier_id",-1))] = true
+		var keywords: Array = []
+		for layer in unit.get("grants",[]):
+			if not known.has(int(layer.get("modifier_id",-1))) and not str(layer.get("keyword_id","")) in keywords: keywords.append(str(layer.get("keyword_id","")))
+		for keyword in keywords.slice(0,2): result.append({"key":key,"cue":"keyword","keyword":keyword})
+		if int(unit.get("stacks",{}).get("heavy_armor",0)) > int(old.get("stacks",{}).get("heavy_armor",0)): result.append({"key":key,"cue":"armor"})
+	for seat in mini(before.get("players",[]).size(),after.get("players",[]).size()):
+		var old_hq: Dictionary = before.players[seat]
+		var hq: Dictionary = after.players[seat]
+		if int(hq.get("max_hp",0)) > int(old_hq.get("max_hp",0)): result.append({"key":"hq:%d" % seat,"cue":"hq_fortify","hq":true})
+	return result.slice(0,12)
 
 ## Each commander reacts once per snapshot, to the most notable thing that happened on their side.
 const REACTION_RANK := {"turn":1,"play":2,"attack":3,"hit":4}

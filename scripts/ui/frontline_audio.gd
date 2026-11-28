@@ -4,7 +4,8 @@ signal custom_music_notice(text: String)
 ## Client-only presentation service. Created by main, compatible with PCK updates.
 const CONFIG := "user://audio.cfg"
 const SOUNDS := ["click","open","close","card","draw","deploy","move","attack","damage","death","counter","order","heal","turn","victory","defeat"]
-const DEFAULTS := {"master":0.8,"music":0.32,"effects":0.7,"muted":false,"background_mute":true,"animations":true}
+## vfx: battle effects quality, 1 full, 0.5 low, 0 off.
+const DEFAULTS := {"master":0.8,"music":0.32,"effects":0.7,"muted":false,"background_mute":true,"animations":true,"vfx":1.0}
 ## Player-chosen local music. Files are only read from this computer; nothing is uploaded or sent to the opponent.
 const CUSTOM_DEFAULTS := {"custom_music_dir":"","custom_music_scope":"both"}
 const CUSTOM_SCOPES := ["both","menu","battle"]
@@ -39,6 +40,8 @@ var _custom_scanned_dir := ""
 static func _all_defaults() -> Dictionary:
 	var result: Dictionary = DEFAULTS.duplicate()
 	result.merge(CUSTOM_DEFAULTS)
+	# Phones start with lighter effects; players can raise it in Settings.
+	if OS.has_feature("mobile"): result.vfx = 0.5
 	return result
 
 static func service(context: Node) -> Node:
@@ -75,7 +78,7 @@ func load_preferences() -> void:
 	var config := ConfigFile.new()
 	if config.load(config_path) != OK: return
 	for key in DEFAULTS:
-		var value: Variant = config.get_value("audio",key,DEFAULTS[key])
+		var value: Variant = config.get_value("audio",key,preferences.get(key,DEFAULTS[key]))
 		if DEFAULTS[key] is bool:
 			if value is bool: preferences[key] = value
 		elif (value is float or value is int) and is_finite(float(value)):
@@ -267,6 +270,9 @@ func _crossfade(stream: AudioStream, custom := false) -> void:
 	_apply_volumes()
 
 func sound(key: String) -> bool:
+	key = key.trim_prefix(SoundPresets.PREFIX)
+	# Built-in presets load the first time a battle needs them.
+	if not sounds.has(key) and SoundPresets.NAMES.has(key) and ResourceLoader.exists(SoundPresets.path(key)): sounds[key] = load(SoundPresets.path(key))
 	if silent() or float(preferences.effects)<=0 or not sounds.has(key): return false
 	var now := Time.get_ticks_msec()
 	# Bound simultaneous area damage and double-click spam without dropping later actions.
@@ -358,10 +364,13 @@ static func card_cue(context: Node, key: String, media: Dictionary, fallback: St
 	if manager!=null: manager.card_sound(key,media,fallback)
 
 func preload_media(media: Dictionary) -> void:
-	for id in media.get("sounds",{}).values(): CardSoundCache.fetch(str(id),get_tree())
+	for id in media.get("sounds",{}).values():
+		if not str(id).begins_with(SoundPresets.PREFIX): CardSoundCache.fetch(str(id),get_tree())
 
 func card_sound(key: String, media: Dictionary, fallback: String) -> bool:
 	var id:=str(media.get("sounds",{}).get(key,""))
+	# A card may name a built-in preset instead of uploading its own sound.
+	if id.begins_with(SoundPresets.PREFIX): return sound(id)
 	var stream:=CardSoundCache.cached(id)
 	if stream==null:
 		if not id.is_empty(): CardSoundCache.fetch(id,get_tree())

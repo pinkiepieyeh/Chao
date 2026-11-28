@@ -15,7 +15,7 @@ export function validateMedia(state,owner,definition){
   for(const token of definition.tokens??[])validateMedia(state,owner,token);
   const media=definition.media;if(!media)return;
   if(media.background)selectArt(state,owner,media.background);
-  for(const [slot,id] of [...Object.entries(media.sounds??{}),...(media.music?[['music',media.music]]:[])]){
+  for(const [slot,id] of [...Object.entries(media.sounds??{}),...(media.music?[['music',media.music]]:[])]){ if(slot!=='music'&&String(id).startsWith('builtin:'))continue; // built-in preset, the schema checks the name
     const asset=state.sound_assets?.[id];
     if(!asset||(!asset.owners.includes(owner)&&!published(state,id)))fail('INVALID_MEDIA','音频不存在，请重新上传。',422);
     if(asset.duration>(slot==='music'?300:12))fail('INVALID_MEDIA','卡牌音效最多 12 秒，场地音乐最多 300 秒。',422);

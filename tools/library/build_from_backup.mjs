@@ -27,7 +27,7 @@ for (const card of cards) {
   for (const owner of [card.definition, ...(card.definition.tokens ?? [])]) {
     const {sounds = {}, background, music} = owner.media ?? {};
     if (background) media.art.add(background);
-    for (const id of [...Object.values(sounds), ...(music ? [music] : [])]) media.sounds.add(id);
+    for (const id of [...Object.values(sounds), ...(music ? [music] : [])]) if (!String(id).startsWith('builtin:')) media.sounds.add(id);
   }
 }
 for (const faction of factions) for (const id of [faction.icon_id, faction.background_id]) if (id) media.art.add(id);

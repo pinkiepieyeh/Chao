@@ -5,7 +5,7 @@ import {schemas,builtinDefinitions} from './validation.js';
 const effects = schemas.card.definitions.effect.oneOf;
 const templates = schemas.keyword.properties.implementation.oneOf[1].properties.abilities.items.properties.effects.items.oneOf;
 export const ruleCapabilities = {
-  revision: 'mechanics-55',
+  revision: 'mechanics-56',
   self_position_auras:true,operation_cost_set:true,copy_summon_bonus:true,
   resource_overflow:true, sin_inclusion_exclusion:true, card_play_events:true, incoming_combat_immunity:true, conditional_choice_options:true, previous_card_name:true, per_turn_play_history:true, derived_effect_replacement:true,
   multi_unit_selection:true,keyword_loss_trigger:true,self_keyword_attack_aura:true,attack_target_snapshot_copy:true,explicit_effect_replacement:true,
@@ -125,3 +125,5 @@ ruleCapabilities.battle_rules.bomber_fighter_cover="same_line";
 ruleCapabilities.unit_history_states.push("is_liberated");
 
 ruleCapabilities.activated_abilities={unit_only:true,own_turn_only:true,once_per_turn:true,free:true,independent_of_move_attack:true};
+
+export const media0170 = "\n0.17.0 新增（详见 docs/cards/VFX_AND_SOUNDS.md）：media.sounds 的各个时机（select/draw/play/attack/move/damage/heal/death/trigger）除了上传音效的哈希，也可以写内置预设 \"builtin:<名称>\"。可用名称：rifle 步枪、pistol 手枪、machine_gun 机枪、musket 火药枪、cannon 坦克炮、artillery 火炮、heavy_gun 重炮、rocket 火箭、laser 激光、explosion_small 小爆炸、explosion 爆炸、explosion_large 大爆炸、explosion_heavy 巨型爆炸、bomb 炸弹、shell_impact 炮弹命中、metal_hit 金属撞击、slam 重击、machine 机械、shield 护盾、power_up 增益、power_down 减益、zap 电击、teleport 传送、summon 召唤、gong 铜锣、firework 礼花。不写时游戏按兵种和时机选默认音效（如坦克攻击用坦克炮、载具阵亡用大爆炸），所以只在用户想要不同声音时才设置。\n";

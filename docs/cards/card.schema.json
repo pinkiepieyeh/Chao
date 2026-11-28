@@ -385,39 +385,39 @@
           "properties": {
             "select": {
               "type": "string",
-              "pattern": "^[0-9a-f]{64}$"
+              "pattern": "^([0-9a-f]{64}|builtin:(rifle|pistol|machine_gun|musket|cannon|artillery|heavy_gun|rocket|laser|explosion_small|explosion|explosion_large|explosion_heavy|bomb|shell_impact|metal_hit|slam|machine|shield|power_up|power_down|zap|teleport|summon|gong|firework))$"
             },
             "draw": {
               "type": "string",
-              "pattern": "^[0-9a-f]{64}$"
+              "pattern": "^([0-9a-f]{64}|builtin:(rifle|pistol|machine_gun|musket|cannon|artillery|heavy_gun|rocket|laser|explosion_small|explosion|explosion_large|explosion_heavy|bomb|shell_impact|metal_hit|slam|machine|shield|power_up|power_down|zap|teleport|summon|gong|firework))$"
             },
             "play": {
               "type": "string",
-              "pattern": "^[0-9a-f]{64}$"
+              "pattern": "^([0-9a-f]{64}|builtin:(rifle|pistol|machine_gun|musket|cannon|artillery|heavy_gun|rocket|laser|explosion_small|explosion|explosion_large|explosion_heavy|bomb|shell_impact|metal_hit|slam|machine|shield|power_up|power_down|zap|teleport|summon|gong|firework))$"
             },
             "attack": {
               "type": "string",
-              "pattern": "^[0-9a-f]{64}$"
+              "pattern": "^([0-9a-f]{64}|builtin:(rifle|pistol|machine_gun|musket|cannon|artillery|heavy_gun|rocket|laser|explosion_small|explosion|explosion_large|explosion_heavy|bomb|shell_impact|metal_hit|slam|machine|shield|power_up|power_down|zap|teleport|summon|gong|firework))$"
             },
             "move": {
               "type": "string",
-              "pattern": "^[0-9a-f]{64}$"
+              "pattern": "^([0-9a-f]{64}|builtin:(rifle|pistol|machine_gun|musket|cannon|artillery|heavy_gun|rocket|laser|explosion_small|explosion|explosion_large|explosion_heavy|bomb|shell_impact|metal_hit|slam|machine|shield|power_up|power_down|zap|teleport|summon|gong|firework))$"
             },
             "damage": {
               "type": "string",
-              "pattern": "^[0-9a-f]{64}$"
+              "pattern": "^([0-9a-f]{64}|builtin:(rifle|pistol|machine_gun|musket|cannon|artillery|heavy_gun|rocket|laser|explosion_small|explosion|explosion_large|explosion_heavy|bomb|shell_impact|metal_hit|slam|machine|shield|power_up|power_down|zap|teleport|summon|gong|firework))$"
             },
             "heal": {
               "type": "string",
-              "pattern": "^[0-9a-f]{64}$"
+              "pattern": "^([0-9a-f]{64}|builtin:(rifle|pistol|machine_gun|musket|cannon|artillery|heavy_gun|rocket|laser|explosion_small|explosion|explosion_large|explosion_heavy|bomb|shell_impact|metal_hit|slam|machine|shield|power_up|power_down|zap|teleport|summon|gong|firework))$"
             },
             "death": {
               "type": "string",
-              "pattern": "^[0-9a-f]{64}$"
+              "pattern": "^([0-9a-f]{64}|builtin:(rifle|pistol|machine_gun|musket|cannon|artillery|heavy_gun|rocket|laser|explosion_small|explosion|explosion_large|explosion_heavy|bomb|shell_impact|metal_hit|slam|machine|shield|power_up|power_down|zap|teleport|summon|gong|firework))$"
             },
             "trigger": {
               "type": "string",
-              "pattern": "^[0-9a-f]{64}$"
+              "pattern": "^([0-9a-f]{64}|builtin:(rifle|pistol|machine_gun|musket|cannon|artillery|heavy_gun|rocket|laser|explosion_small|explosion|explosion_large|explosion_heavy|bomb|shell_impact|metal_hit|slam|machine|shield|power_up|power_down|zap|teleport|summon|gong|firework))$"
             }
           }
         },
@@ -24525,39 +24525,39 @@
               "properties": {
                 "select": {
                   "type": "string",
-                  "pattern": "^[0-9a-f]{64}$"
+                  "pattern": "^([0-9a-f]{64}|builtin:(rifle|pistol|machine_gun|musket|cannon|artillery|heavy_gun|rocket|laser|explosion_small|explosion|explosion_large|explosion_heavy|bomb|shell_impact|metal_hit|slam|machine|shield|power_up|power_down|zap|teleport|summon|gong|firework))$"
                 },
                 "draw": {
                   "type": "string",
-                  "pattern": "^[0-9a-f]{64}$"
+                  "pattern": "^([0-9a-f]{64}|builtin:(rifle|pistol|machine_gun|musket|cannon|artillery|heavy_gun|rocket|laser|explosion_small|explosion|explosion_large|explosion_heavy|bomb|shell_impact|metal_hit|slam|machine|shield|power_up|power_down|zap|teleport|summon|gong|firework))$"
                 },
                 "play": {
                   "type": "string",
-                  "pattern": "^[0-9a-f]{64}$"
+                  "pattern": "^([0-9a-f]{64}|builtin:(rifle|pistol|machine_gun|musket|cannon|artillery|heavy_gun|rocket|laser|explosion_small|explosion|explosion_large|explosion_heavy|bomb|shell_impact|metal_hit|slam|machine|shield|power_up|power_down|zap|teleport|summon|gong|firework))$"
                 },
                 "attack": {
                   "type": "string",
-                  "pattern": "^[0-9a-f]{64}$"
+                  "pattern": "^([0-9a-f]{64}|builtin:(rifle|pistol|machine_gun|musket|cannon|artillery|heavy_gun|rocket|laser|explosion_small|explosion|explosion_large|explosion_heavy|bomb|shell_impact|metal_hit|slam|machine|shield|power_up|power_down|zap|teleport|summon|gong|firework))$"
                 },
                 "move": {
                   "type": "string",
-                  "pattern": "^[0-9a-f]{64}$"
+                  "pattern": "^([0-9a-f]{64}|builtin:(rifle|pistol|machine_gun|musket|cannon|artillery|heavy_gun|rocket|laser|explosion_small|explosion|explosion_large|explosion_heavy|bomb|shell_impact|metal_hit|slam|machine|shield|power_up|power_down|zap|teleport|summon|gong|firework))$"
                 },
                 "damage": {
                   "type": "string",
-                  "pattern": "^[0-9a-f]{64}$"
+                  "pattern": "^([0-9a-f]{64}|builtin:(rifle|pistol|machine_gun|musket|cannon|artillery|heavy_gun|rocket|laser|explosion_small|explosion|explosion_large|explosion_heavy|bomb|shell_impact|metal_hit|slam|machine|shield|power_up|power_down|zap|teleport|summon|gong|firework))$"
                 },
                 "heal": {
                   "type": "string",
-                  "pattern": "^[0-9a-f]{64}$"
+                  "pattern": "^([0-9a-f]{64}|builtin:(rifle|pistol|machine_gun|musket|cannon|artillery|heavy_gun|rocket|laser|explosion_small|explosion|explosion_large|explosion_heavy|bomb|shell_impact|metal_hit|slam|machine|shield|power_up|power_down|zap|teleport|summon|gong|firework))$"
                 },
                 "death": {
                   "type": "string",
-                  "pattern": "^[0-9a-f]{64}$"
+                  "pattern": "^([0-9a-f]{64}|builtin:(rifle|pistol|machine_gun|musket|cannon|artillery|heavy_gun|rocket|laser|explosion_small|explosion|explosion_large|explosion_heavy|bomb|shell_impact|metal_hit|slam|machine|shield|power_up|power_down|zap|teleport|summon|gong|firework))$"
                 },
                 "trigger": {
                   "type": "string",
-                  "pattern": "^[0-9a-f]{64}$"
+                  "pattern": "^([0-9a-f]{64}|builtin:(rifle|pistol|machine_gun|musket|cannon|artillery|heavy_gun|rocket|laser|explosion_small|explosion|explosion_large|explosion_heavy|bomb|shell_impact|metal_hit|slam|machine|shield|power_up|power_down|zap|teleport|summon|gong|firework))$"
                 }
               }
             },

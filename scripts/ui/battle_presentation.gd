@@ -18,13 +18,26 @@ var reveal_jobs: Array = []
 var draw_jobs: Array = []
 var running := false
 var font: Font
+## Cosmetic effects. They outlive the snapshot animation and never hold up input.
+var stage: VfxStage
+var vfx_quality := 1.0
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	z_index = 70
 	font = get_theme_default_font()
+	stage = VfxStage.new()
+	stage.name = "Vfx"
+	# Below this node's own drawing, so damage numbers and captions stay readable.
+	stage.z_index = -1
+	add_child(stage)
 
 func play(events: Array, faces: Dictionary, previous: Dictionary, removed: Array, local_player: int, draw_context: Dictionary = {}) -> void:
+	# A new snapshot can arrive mid-animation; effects already scheduled still play.
+	for job in jobs:
+		if job.kind == "vfx" and not job.fired:
+			job.fired = true
+			_fire_vfx(job, maxf(0.0, float(job.at) - elapsed))
 	elapsed = 0.0
 	duration = 0.0
 	jobs.clear()
@@ -32,6 +45,10 @@ func play(events: Array, faces: Dictionary, previous: Dictionary, removed: Array
 	draw_jobs.clear()
 	var audio := Audio.service(self)
 	var animate_draws: bool = draw_context.get("enabled",true) and (audio == null or audio.preferences.animations)
+	vfx_quality = 0.0 if audio != null and not audio.preferences.animations else (1.0 if audio == null else float(audio.preferences.get("vfx",1.0)))
+	stage.quality = vfx_quality
+	stage.shake_target = get_parent()
+	var triggered: Dictionary = {}
 	var received: Array = []
 	ghosts = removed
 	ghost_origins.clear()
@@ -68,23 +85,47 @@ func play(events: Array, faces: Dictionary, previous: Dictionary, removed: Array
 			if int(event.get("target_uid",0)) < 0: key = "hq:%d" % (1-int(event.owner))
 			var source := _node(source_key,faces)
 			var target := _node(key,faces)
+			var unit_class := str(source.spec.get("unit_class","")) if is_instance_valid(source) and source is CardFace else ""
 			if is_instance_valid(source) and is_instance_valid(target):
-				jobs.append({"kind":"attack","at":cursor,"sound":"attack","media":source.spec.get("media",{}),"cue":"attack","source":source,"target":target,"from":_visual_center(source),"to":_visual_center(target),"ranged":source is CardFace and source.spec.get("unit_class","") in ["artillery","fighter","bomber"]})
-			impact = cursor + 0.12
-			cursor += 0.28
+				jobs.append({"kind":"attack","at":cursor,"sound":SoundPresets.default_for("attack",{"unit_class":unit_class}),"media":source.spec.get("media",{}),"cue":"attack","source":source,"target":target,"from":_visual_center(source),"to":_visual_center(target),"ranged":unit_class in ["artillery","fighter","bomber"],"vfx":vfx_quality > 0.0})
+				_vfx("attack",cursor,{"unit_class":unit_class},target,source)
+			# Shells and bombs need a moment in the air before they land.
+			var flight := 0.22 if vfx_quality > 0.0 and unit_class in ["artillery","bomber"] else 0.12
+			impact = cursor + flight
+			cursor += 0.16 + flight
 		elif kind in ["damage","heal","death","destroy"]:
 			if kind == "death": key = "u:%d" % int(event.get("uid",-999))
 			var target := _node(key,faces)
 			if is_instance_valid(target):
-				jobs.append({"kind":kind,"at":impact,"sound":"death" if kind=="destroy" else kind,"media":target.spec.get("media",{}) if target is CardFace else {},"cue":"death" if kind=="destroy" else kind,"target":target,"position":_visual_center(target),"amount":int(event.get("amount",0)),"applied":false})
+				var info := {"unit_class":str(target.spec.get("unit_class","")) if target is CardFace else "","amount":int(event.get("amount",0)),"hq":not target is CardFace}
+				var fallback: String = "heal" if kind=="heal" else SoundPresets.default_for("damage" if kind=="damage" else "death",info)
+				jobs.append({"kind":kind,"at":impact,"sound":fallback,"media":target.spec.get("media",{}) if target is CardFace else {},"cue":"death" if kind=="destroy" else kind,"target":target,"position":_visual_center(target),"amount":int(event.get("amount",0)),"applied":false})
+				match kind:
+					"damage":
+						if int(event.get("amount",0)) > 0: _vfx("hit",impact,info,target)
+					"heal":
+						if int(event.get("amount",0)) > 0: _vfx("hq_fortify" if info.hq else "heal",impact,info,target)
+					_: _vfx("death",impact,info,target)
 		elif kind in ["deploy","generated_deploy","summon","move"]:
-			jobs.append({"kind":"sound","at":minf(cursor+0.18,2.0),"sound":"move" if kind=="move" else "deploy","media":event.get("media",{}),"cue":"move" if kind=="move" else "play"})
+			var unit := _node("u:%d" % int(event.get("uid",-999)),faces)
+			var arrival := "move" if kind=="move" else (SoundPresets.default_for("deploy",{"unit_class":str(unit.spec.get("unit_class",""))}) if is_instance_valid(unit) and unit is CardFace else "deploy")
+			if kind in ["generated_deploy","summon"]: arrival = "summon"
+			jobs.append({"kind":"sound","at":minf(cursor+0.18,2.0),"sound":arrival,"media":event.get("media",{}),"cue":"move" if kind=="move" else "play"})
+			if kind != "move":
+				if is_instance_valid(unit) and unit is CardFace: _vfx("deploy" if kind=="deploy" else "summon",minf(cursor+0.10,2.0),{"unit_class":str(unit.spec.get("unit_class","")),"friendly":int(event.owner)==local_player},unit)
 		elif kind=="veteran":
+			var unit := _node("u:%d" % int(event.get("uid",-999)),faces)
+			if is_instance_valid(unit): _vfx("veteran",cursor,{},unit)
 			jobs.append({"kind":"caption","at":cursor,"text":str(event.name)+" · 老兵"})
 			jobs.append({"kind":"sound","at":cursor,"sound":"card","media":event.get("media",{}),"cue":"trigger"})
 			cursor+=0.20
 		elif kind=="trigger":
 			if event.get("media",{}).get("sounds",{}).has("trigger"): jobs.append({"kind":"sound","at":cursor,"sound":"card","media":event.media,"cue":"trigger"})
+			var source_uid := int(event.get("source_uid",-1))
+			var unit := _node("u:%d" % source_uid,faces)
+			if source_uid >= 0 and is_instance_valid(unit) and not triggered.has(source_uid):
+				triggered[source_uid] = true
+				_vfx("trigger",cursor,{},unit)
 		elif kind in ["counter_reveal","play","generated_play","turn_start"]:
 			if kind in ["play","generated_play"] and event.get("card_kind") == "unit": continue
 			var caption := str(event.get("name",""))
@@ -105,6 +146,10 @@ func play(events: Array, faces: Dictionary, previous: Dictionary, removed: Array
 				face.modulate.a=0.0
 				reveals.append(face)
 				jobs.append({"kind":"reveal","at":cursor,"face":face,"friendly":int(event.owner)==local_player})
+				var friendly := int(event.owner)==local_player
+				var side_x: float = 16.0 if friendly else size.x-16.0-face.size.x
+				var center := Vector2(side_x,214.0+(size.y-900.0)*0.5)+face.size*0.5
+				_vfx_at("counter" if kind=="counter_reveal" else "play",cursor+0.06,{"friendly":friendly,"card_kind":str(event.get("card_kind",""))},center,Rect2(-face.size*0.5,face.size))
 				reveal_jobs.append({"face":face,"friendly":int(event.owner)==local_player,"age":-cursor})
 				impact=cursor+0.16
 				cursor+=0.24
@@ -114,7 +159,17 @@ func play(events: Array, faces: Dictionary, previous: Dictionary, removed: Array
 		# A long resolution remains bounded; the final snapshot is always authoritative.
 		cursor = minf(cursor,2.0)
 		impact = minf(impact,2.0)
+	# Gains and losses the snapshot shows (buffs, keywords, suppression) land once the actions have.
+	var status_at := maxf(cursor,impact+0.08)
+	for change in draw_context.get("status",[]):
+		var node := _node(str(change.key),faces)
+		if not is_instance_valid(node): continue
+		_vfx(str(change.cue),minf(status_at,2.2),change,node)
+		if not jobs.is_empty() and jobs[-1].kind == "vfx": jobs[-1]["sound_preset"] = SoundPresets.default_for(str(change.cue),change)
+		status_at += 0.05
 	for job in jobs:
+		# Effects are cosmetic: they never lengthen the animation that holds input.
+		if job.kind == "vfx": continue
 		var tail := 0.0
 		match job.kind:
 			"reveal": tail = 0.32
@@ -273,6 +328,11 @@ func _node(key: String, faces: Dictionary) -> Control:
 func finish() -> void:
 	if not running: return
 	running = false
+	# Effects still due play on after the snapshot settles.
+	for job in jobs:
+		if job.kind == "vfx" and not job.fired:
+			job.fired = true
+			_fire_vfx(job, maxf(0.0, float(job.at) - elapsed))
 	_clear_draws()
 	for motion in motions:
 		var node: Control = motion.node
@@ -320,6 +380,11 @@ func _process(delta: float) -> void:
 	for job in jobs:
 		var age: float = elapsed-job.at
 		if age < 0: continue
+		if job.kind == "vfx":
+			if not job.fired:
+				job.fired = true
+				_fire_vfx(job)
+			continue
 		if job.has("sound") and not job.get("sounded",false):
 			job["sounded"] = true
 			Audio.card_cue(self,job.get("cue",job.sound),job.get("media",{}),job.sound)
@@ -355,7 +420,7 @@ func _draw() -> void:
 	for job in jobs:
 		var age: float = elapsed-job.at
 		if age < 0: continue
-		if job.kind == "attack" and age < 0.18 and job.ranged:
+		if job.kind == "attack" and age < 0.18 and job.ranged and not job.get("vfx",false):
 			var t := clampf((age-0.03)/0.11,0,1)
 			if t<=0: continue
 			var head: Vector2 = job.from.lerp(job.to,t)
@@ -389,6 +454,32 @@ func _draw() -> void:
 			while font.get_string_size(label,HORIZONTAL_ALIGNMENT_LEFT,-1,fs).x>555 and fs>17: fs-=1
 			var width := font.get_string_size(label,HORIZONTAL_ALIGNMENT_LEFT,-1,fs).x
 			draw_string(font,p+Vector2(-width/2,fs*0.35),label,HORIZONTAL_ALIGNMENT_LEFT,-1,fs,Color(0.95,0.95,0.95,alpha))
+
+## Schedules the built-in effects for a moment on a card or headquarters.
+func _vfx(cue: String, at: float, info: Dictionary, target: Control, source: Control = null) -> void:
+	if vfx_quality <= 0.0 or not is_instance_valid(target): return
+	var job := {"kind":"vfx","at":at,"cue":cue,"info":info,"to":_visual_center(target),"rect":_body_rect(target),"fired":false}
+	if is_instance_valid(source): job["from"] = _visual_center(source)
+	jobs.append(job)
+
+func _vfx_at(cue: String, at: float, info: Dictionary, point: Vector2, rect: Rect2) -> void:
+	if vfx_quality <= 0.0: return
+	jobs.append({"kind":"vfx","at":at,"cue":cue,"info":info,"to":point,"rect":rect,"fired":false})
+
+func _fire_vfx(job: Dictionary, delay := 0.0) -> void:
+	var preset := str(job.get("sound_preset",""))
+	if not preset.is_empty():
+		if delay > 0.0: get_tree().create_timer(delay).timeout.connect(func(): Audio.card_cue(self,"status",{},preset))
+		else: Audio.card_cue(self,"status",{},preset)
+	var ctx := {"to":job.to,"from":job.get("from",job.to),"rect":job.rect,"board":size*0.5,"delay":delay}
+	for id in VfxLibrary.ids_for(job.cue,job.info):
+		stage.play(VfxLibrary.get_recipe(id),ctx)
+
+## The card body (or headquarters plate) as a rectangle centred on its visual centre.
+func _body_rect(node: Control) -> Rect2:
+	var body: Vector2 = node.card_body_rect().size if node is CardFace else node.size
+	body *= node.scale.abs()
+	return Rect2(-body*0.5,body)
 
 func _strike_envelope(age: float) -> float:
 	# A short anticipation, decisive contact at 120 ms, then a soft return.

@@ -2874,6 +2874,15 @@ func _audio_controls(panel:VBoxContainer) -> void:
 		slider.drag_ended.connect(func(changed):
 			if changed and key == "effects": audio_system.sound("deploy")
 		)
+	var vfx_row := _hbox(panel)
+	var vfx_caption := _label(vfx_row,"战斗特效",18)
+	vfx_caption.custom_minimum_size.x = 85
+	var vfx_levels := [1.0,0.5,0.0]
+	var vfx_now := float(audio_system.preferences.get("vfx",1.0))
+	var vfx_index := 0 if vfx_now >= 0.75 else (1 if vfx_now > 0.0 else 2)
+	var vfx := _option(vfx_row,["高","低（粒子减半，无折射和震屏）","关"],vfx_index)
+	vfx.name = "Audio_vfx"
+	vfx.item_selected.connect(func(index): audio_system.set_preference("vfx",vfx_levels[index]))
 	for item in [["muted","静音"],["background_mute","切到后台时静音"],["animations","界面动效"]]:
 		var key: String = item[0]
 		var toggle := CheckButton.new()

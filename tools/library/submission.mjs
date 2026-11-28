@@ -35,7 +35,7 @@ function mediaIds(definition) {
   for (const owner of [definition, ...(definition.tokens ?? [])]) {
     const {sounds = {}, background, music} = owner?.media ?? {};
     if (background) ids.push(['art', background]);
-    for (const id of [...Object.values(sounds), ...(music ? [music] : [])]) ids.push(['sounds', id]);
+    for (const id of [...Object.values(sounds), ...(music ? [music] : [])]) if (!String(id).startsWith('builtin:')) ids.push(['sounds', id]);
   }
   return ids;
 }
