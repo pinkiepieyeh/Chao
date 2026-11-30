@@ -4,14 +4,17 @@
 
 | 路径 | 内容 | 来源 |
 | --- | --- | --- |
-| `/` | 下载页（`site/index.html`）和 `status.json` | `mirror_sync.mjs` 生成 |
+| `/` | 下载页（`site/index.html`，主站 xiangwu.cc 风格）和 `status.json` | `mirror_sync.mjs` 生成 |
 | `/repo/…` | 仓库 `release/` 和 `data/` 的镜像（更新清单、卡库、卡图、音效、特效） | 每 5 分钟从 GitHub 拉取 |
 | `/releases/download/<tag>/…` | 更新清单里列出的安装包、更新包和 Live2D 组件 | 从 GitHub Releases 下载并校验 SHA-256 |
 | `/relay` | 联网对战中继（WebSocket） | `relay.mjs` |
+| `/relay/health`、`/relay/stats` | 在线人数和对局统计（JSON，允许跨域读取） | `relay.mjs` |
 
 镜像只会提供维护者签过名的版本：`mirror_sync.mjs` 先用固定在服务器上的公钥（`/srv/chao/update_public.pem`）校验 `release/client.json`，再下载其中列出的文件，并逐个核对 SHA-256。游戏也会再次校验签名和哈希，所以镜像本身不需要被信任。
 
 卡库（`data/catalog.json`）没有签名，因此游戏读取卡库时仍以 GitHub 为准，镜像只在 GitHub 连不上时使用。卡图、音效、特效都按内容哈希命名，镜像优先。
+
+下载页用主站的通用外壳：样式表直接引用 `https://xiangwu.cc/assets/style.css`，导航脚本 `site.js` 每次同步时从主站取一份，把里面的相对链接改成 `https://xiangwu.cc/…` 后存为 `site/bh-site.js`。主站暂时连不上时继续用上一份。
 
 ## 部署和更新
 
@@ -36,4 +39,38 @@ curl https://chao.xiangwu.cc/relay/health
 
 见 `relay.mjs` 开头的注释。房主建房得到 6 位房间号，加入方凭房间号连接。对局仍由房主的游戏裁定，中继只转发数据包，按来源地址限制连接数和建房频率。来源地址只信任本机 Caddy 加的 `X-Forwarded-For`。
 
-测试：`node --test homeserver/relay.test.mjs`。完整对局：先 `node homeserver/relay.mjs --port 24691`，再按 `tests/test_network.gd` 开头的说明，用 `--relay` 参数运行两个 Godot 进程。
+### BHworks 账户
+
+玩家可以在游戏里登录 BHworks 账户（和地下城联机共用，在 https://xiangwu.cc/account/ 注册）。游戏用账号名和密码向 `https://xiangwu.cc/api/site/auth/token` 换一个 30 天的令牌，本机只存令牌。建房和加入时把令牌发给中继，中继在本机调用 `http://127.0.0.1:8090/api/site/auth/verify` 校验（结果缓存 5 分钟），再把账号名告诉房主，房主的游戏用它替换玩家自填的昵称。令牌无效时回复 `auth: "invalid"`，游戏会清掉令牌，玩家以游客身份继续；校验服务连不上时回复 `auth: "unavailable"`，同样按游客处理。不登录也能用房间号联机。
+
+### 统计接口
+
+`GET /relay/health`：
+
+```json
+{"ok": true, "version": 2, "online": 3, "accounts_online": 2, "rooms": 1, "matches_live": 1,
+ "matches_today": 4, "finished_today": 3, "matches_total": 57, "peak_online": 9, "uptime_s": 86400}
+```
+
+- `online`：当前连到中继的连接数（玩家和观众）；`accounts_online`：其中已登录的不同账号数。
+- `matches_today` 等按北京时间计日。
+
+`GET /relay/stats`：包含 health 的全部字段，另有：
+
+- `since`：开始统计的时间；`totals`：`{matches, finished, abandoned, draws}`；`peak`：`{online, at}`。
+- `live`：进行中的对局，`[{started, players: [{name}, {name}]}]`，不含房间号。
+- `days`：最近 30 天，`[{date: "2026-12-01", matches, finished, abandoned, peak_online}]`。
+- `leaderboard`：按胜场排序的前 50 个账号，`[{name, played, wins, losses, draws, last}]`。
+- `recent`：最近 50 局，`[{id, started, ended, duration_s, players: [{name}, {name}], result: "finished"|"abandoned", winner: 0|1|null, draw, turns}]`。`players[0]` 是房主，`name` 为 `null` 表示游客。
+
+`GET /relay/stats/player/<账号名>`（账号名不区分大小写，格式不对返回 400）：
+
+- `name`、`online`（是否在线）。
+- `ranked`：`{played, wins, losses, draws, last, rank}`，只计排位对局；`rank` 是按胜场的名次，没打过排位为 `null`。
+- `recent`：这个账号最近 30 局（包括对游客和没打完的），`[{id, started, ended, duration_s, seat, opponent, result: "win"|"loss"|"draw"|"abandoned", turns, ranked}]`。
+
+游戏的“档案”页读的就是这两个接口。
+
+对局开始和结束由房主的游戏报告（`start`、`end`），没有防作弊，只作展示。排行榜只统计两个不同的已登录账号之间打完的对局；房间关闭时没有结果的对局记为 `abandoned`。统计保存在 `/var/lib/chao-relay/stats.json`，重启不丢失。
+
+测试：`node --test homeserver/relay.test.mjs`；带账户的完整对局：`GODOT=<Godot 控制台程序> node tests/run_relay_accounts.mjs`。完整对局：先 `node homeserver/relay.mjs --port 24691`，再按 `tests/test_network.gd` 开头的说明，用 `--relay` 参数运行两个 Godot 进程。

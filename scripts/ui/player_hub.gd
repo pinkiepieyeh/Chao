@@ -1,15 +1,15 @@
 extends VBoxContainer
-const AVATARS := ["commander", "armor", "wings", "artillery", "navy", "recon"]
-const AVATAR_NAMES := ["指挥官", "装甲", "航空", "炮兵", "海军", "侦察"]
-const AVATAR_MARKS := ["★", "▰", "✦", "✚", "⚓", "◆"]
+## 档案 page: the player's online record and the server-wide statistics, both read from the relay's public statistics
+## (homeserver/relay.mjs). Records exist only for matches played with a BHworks account in an online room; the old
+## central server and its per-card statistics stopped with 0.9.7.
+const BHAccount = preload("res://scripts/network/bh_account.gd")
+const RESULTS := {"win": "胜", "loss": "负", "draw": "平", "abandoned": "未完成"}
 var ui: Control
 var store: AppStore
 var public_stats := false
-var days := 30
-var minimum_games := 1
-var cursor := "0"
 var body: VBoxContainer
 var alive := true
+var _serial := 0
 
 func setup(shell: Control, app_store: AppStore, public: bool) -> void:
 	ui = shell
@@ -23,118 +23,125 @@ func _exit_tree() -> void:
 
 func _render() -> void:
 	for child in get_children(): remove_child(child); child.queue_free()
+	_serial += 1
 	var top: HBoxContainer = ui._hbox(self)
 	# The page title is shown by the shell header.
 	ui._spacer(top)
+	ui._button(top, "在 xiangwu.cc 查看  ↗", func(): OS.shell_open(BHAccount.STATS_PAGE))
 	ui._button(top, "个人档案" if public_stats else "全服统计", func(): ui._navigate("profile" if public_stats else "statistics"))
-	if not public_stats and not store.authenticated:
-		var guest:VBoxContainer=ui._panel(self)
-		guest.size_flags_vertical=Control.SIZE_EXPAND_FILL
-		ui._spacer(guest,true)
-		var mark:=TextureRect.new();mark.texture=ChaoUI.icon("user-round");mark.custom_minimum_size=Vector2(64,64);mark.expand_mode=TextureRect.EXPAND_IGNORE_SIZE;mark.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED;mark.size_flags_horizontal=Control.SIZE_SHRINK_CENTER;guest.add_child(mark)
-		var title:Label=ui._label(guest,"你的战斗档案",30);title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-		var note:Label=ui._label(guest,"登录后查看个人战绩与对局记录",16,ChaoUI.MUTED);note.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-		var actions:HBoxContainer=ui._hbox(guest);actions.size_flags_horizontal=Control.SIZE_SHRINK_CENTER
-		ui._button(actions, "登录账号", func(): ui._account_dialog("login"), true)
-		ui._button(actions, "注册账号", func(): ui._account_dialog("register"))
-		ui._spacer(guest,true)
+	var account := BHAccount.account_name()
+	if not public_stats and account.is_empty():
+		_guest()
 		return
-	if not public_stats: _profile_header()
-	var filters: HBoxContainer = ui._hbox(self)
-	var period: OptionButton = ui._option(filters, ["近 7 天", "近 30 天", "近 90 天", "全部"], [7,30,90,0].find(days))
-	period.item_selected.connect(func(index): days = [7,30,90,0][index]; _render())
-	if public_stats:
-		var samples: OptionButton = ui._option(filters, ["全部样本", "至少 10 局", "至少 30 局", "至少 100 局"], [1,10,30,100].find(minimum_games))
-		samples.item_selected.connect(func(index): minimum_games = [1,10,30,100][index]; _render())
-	ui._button(filters, "刷新", _render)
+	if not public_stats: _profile_header(account)
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	add_child(scroll)
 	body = ui._vbox(scroll)
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ui._label(body, "正在读取", 16, ui.MUTED)
-	_load(body)
+	_load(body, account, _serial)
 
-func _profile_header() -> void:
+func _guest() -> void:
+	var guest:VBoxContainer=ui._panel(self)
+	guest.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	ui._spacer(guest,true)
+	var mark:=TextureRect.new();mark.texture=ChaoUI.icon("user-round");mark.custom_minimum_size=Vector2(64,64);mark.expand_mode=TextureRect.EXPAND_IGNORE_SIZE;mark.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED;mark.size_flags_horizontal=Control.SIZE_SHRINK_CENTER;guest.add_child(mark)
+	var title:Label=ui._label(guest,"你的战斗档案",30);title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	var note:Label=ui._label(guest,"登录 BHworks 账户后，联网对局会记入你的战绩",16,ChaoUI.MUTED);note.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	var actions:HBoxContainer=ui._hbox(guest);actions.size_flags_horizontal=Control.SIZE_SHRINK_CENTER
+	ui._button(actions, "登录 BHworks 账户", ui._bh_login_dialog, true)
+	ui._button(actions, "注册  ↗", func(): OS.shell_open(BHAccount.REGISTER_URL))
+	ui._spacer(guest,true)
+
+func _profile_header(account: String) -> void:
 	var plate:VBoxContainer=ui._panel(self)
 	var row: HBoxContainer = ui._hbox(plate, 20)
-	var identity: Dictionary = store.account_identity
-	var index := maxi(0, AVATARS.find(str(identity.get("avatar", "commander"))))
-	var avatar:=PanelContainer.new();avatar.custom_minimum_size=Vector2(82,82);avatar.add_theme_stylebox_override("panel",ChaoUI.style(Color("3b3b3b"),Color.TRANSPARENT,22,12));row.add_child(avatar)
-	var mark:Label=ui._label(avatar, AVATAR_MARKS[index], 40, Color(str(identity.get("avatar_color", "#c5a36b"))));mark.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;mark.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+	var mark:=TextureRect.new();mark.texture=ChaoUI.icon("user-round");mark.custom_minimum_size=Vector2(56,56);mark.expand_mode=TextureRect.EXPAND_IGNORE_SIZE;mark.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED;row.add_child(mark)
 	var description: VBoxContainer = ui._vbox(row, 3)
-	ui._label(description, str(identity.get("display_name", store.settings.player_name)), 24)
-	ui._label(description, "@" + str(identity.get("username", "")), 14, ui.MUTED)
-	if not str(identity.get("bio", "")).is_empty(): ui._text(description, identity.bio, 14)
+	ui._label(description, account, 24)
+	ui._label(description, "BHworks 账户 · 联网对局战绩", 14, ui.MUTED)
 	ui._spacer(row)
-	ui._button(row, "编辑资料", _edit_profile)
-	ui._button(row, "修改密码", ui._password_dialog)
-
-func _edit_profile() -> void:
-	var panel: VBoxContainer = ui._modal("编辑资料")
-	var identity: Dictionary = store.account_identity
-	var nickname: LineEdit = ui._line(panel, str(identity.get("display_name", "")), "昵称")
-	nickname.max_length = 32
-	var avatar: OptionButton = ui._option(panel, AVATAR_NAMES, maxi(0, AVATARS.find(str(identity.get("avatar", "commander")))))
-	var color := ColorPickerButton.new()
-	color.color = Color(str(identity.get("avatar_color", "#c5a36b")))
-	color.edit_alpha = false
-	color.custom_minimum_size.y = 46
-	panel.add_child(color)
-	var bio: LineEdit = ui._line(panel, str(identity.get("bio", "")), "个人签名")
-	bio.max_length = 160
-	ui._button(panel, "保存", func():
-		var result: Dictionary = await store.request("/v1/profile", HTTPClient.METHOD_PATCH, {"display_name":nickname.text,"avatar":AVATARS[avatar.selected],"avatar_color":"#" + color.color.to_html(false),"bio":bio.text})
-		if not alive: return
-		if not result.ok: ui._notify(result.error); return
-		store.account_identity = result.data
-		store.settings.player_name = result.data.display_name
-		store.save_profile()
-		ui._close_modal()
+	ui._button(row, "管理账户  ↗", func(): OS.shell_open(BHAccount.ACCOUNT_URL))
+	ui._button(row, "退出登录", func():
+		BHAccount.clear()
+		ui._notify("已退出 BHworks 账户。")
 		_render()
-	, true)
+	)
 
-func _load(target: VBoxContainer) -> void:
-	var endpoint := "/v1/public/statistics" if public_stats else "/v1/me/statistics"
-	var result := await store.request(endpoint + "?days=%d&min_games=%d" % [days,minimum_games])
-	if not alive or not is_instance_valid(target) or target != body: return
+func _load(target: VBoxContainer, account: String, serial: int) -> void:
+	var url := BHAccount.STATS_URL + ("" if public_stats else "/player/" + account.uri_encode())
+	var result: Dictionary = await BHAccount.fetch_json(self, url)
+	if not alive or serial != _serial or not is_instance_valid(target) or target != body: return
 	for child in target.get_children(): target.remove_child(child); child.queue_free()
-	if not result.ok: ui._text(target, result.error, 16, ui.GOLD); return
-	var stats: Dictionary = result.data
-	var counters:=GridContainer.new();counters.columns=4 if public_stats else 3;target.add_child(counters)
-	_metric(counters, str(int(stats.matches)), "已结束对局")
-	if not public_stats:
-		_metric(counters, "%d / %d / %d" % [stats.wins,stats.losses,stats.draws], "胜 / 负 / 平")
-		_metric(counters, _percent(stats.win_rate), "胜率")
-	_metric(counters, _percent(stats.first_player_win_rate), "先手胜率")
-	_metric(counters, str(stats.average_turns), "平均回合")
-	_metric(counters, "%d:%02d" % [int(stats.average_duration_seconds) / 60, int(stats.average_duration_seconds) % 60], "平均时长")
-	if not public_stats:
-		ui._label(target, "对局历史", 22)
-		await _history(target)
-		if not alive or not is_instance_valid(target) or target != body: return
-	ui._label(target, "卡牌表现", 22)
-	var table_scroll:=ScrollContainer.new();table_scroll.vertical_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;target.add_child(table_scroll)
-	var table:VBoxContainer=ui._vbox(table_scroll,4);table.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	var headings: HBoxContainer = ui._hbox(table)
-	var title: Label = ui._label(headings, "卡牌 / 版本", 14, ui.MUTED)
-	title.custom_minimum_size.x = 270
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	for name in ["样本", "携带胜率", "打出后胜率", "打出数", "伤害 / 次"]:
-		var heading: Label = ui._label(headings, name, 14, ui.MUTED)
-		heading.custom_minimum_size.x = 95
-		heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	if stats.cards.is_empty(): ui._label(target, "暂无符合条件的对局", 16, ui.MUTED)
-	for card in stats.cards:
-		var row: HBoxContainer = ui._hbox(table)
-		var button: Button = ui._button(row, "%s · v%d" % [card.name,card.revision], func(): _card_stats(card))
-		button.custom_minimum_size.x = 270
-		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		for value in [str(int(card.games)), _percent(card.win_rate), _percent(card.played_win_rate), str(int(card.play)), "—" if card.damage_per_play == null else str(card.damage_per_play)]:
-			var label: Label = ui._label(row, value, 16)
-			label.custom_minimum_size.x = 95
-			label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	ui._text(target, "仅统计服务器对战。打出后胜率受牌组、费用及对局时长影响。", 13, ui.MUTED)
+	if not result.ok or not result.data is Dictionary:
+		ui._text(target, str(result.get("error", "统计读取失败。")), 16, ui.GOLD)
+		ui._button(target, "重试", _render)
+		return
+	if public_stats: _public(target, result.data)
+	else: _personal(target, result.data)
+
+func _personal(target: VBoxContainer, data: Dictionary) -> void:
+	var ranked: Dictionary = data.get("ranked", {}) if data.get("ranked") is Dictionary else {}
+	var played := int(ranked.get("played", 0))
+	var counters:=GridContainer.new();counters.columns=4;target.add_child(counters)
+	_metric(counters, str(played), "排位对局")
+	_metric(counters, "%d / %d / %d" % [int(ranked.get("wins", 0)), int(ranked.get("losses", 0)), int(ranked.get("draws", 0))], "胜 / 负 / 平")
+	_metric(counters, _rate(int(ranked.get("wins", 0)), played), "胜率")
+	_metric(counters, "第 %d 名" % int(ranked.rank) if ranked.get("rank") != null else "—", "胜场排名")
+	var section: VBoxContainer = ui._panel(target)
+	ui._label(section, "最近对局", 22)
+	var recent: Array = data.get("recent", []) if data.get("recent") is Array else []
+	for item in recent:
+		if not item is Dictionary: continue
+		var row: HBoxContainer = ui._hbox(section)
+		var outcome: Label = ui._label(row, str(RESULTS.get(str(item.get("result", "")), "—")), 16, ChaoUI.ACCENT)
+		outcome.custom_minimum_size.x = 62
+		var opponent: Variant = item.get("opponent")
+		var who: Label = ui._label(row, "对手 " + (str(opponent) if opponent is String else "游客"), 16)
+		who.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if not bool(item.get("ranked", false)): ui._label(row, "不计入胜负榜", 13, ui.MUTED)
+		if item.get("turns") != null: ui._label(row, "%d 回合" % int(item.turns), 14, ui.MUTED)
+		ui._label(row, _when(str(item.get("started", ""))), 13, ui.MUTED)
+	if recent.is_empty():
+		ui._text(section, "还没有联网对局记录。在“对战 → 联网对战”里建房或加入，打完的对局会出现在这里。", 15, ui.MUTED)
+	ui._text(section, "只记录登录 BHworks 账户后打的联网对局，最多显示最近 30 局。胜负榜只计算两个不同账户之间打完的对局；结果由房主的游戏上报。", 13, ui.MUTED)
+
+func _public(target: VBoxContainer, data: Dictionary) -> void:
+	var totals: Dictionary = data.get("totals", {}) if data.get("totals") is Dictionary else {}
+	var counters:=GridContainer.new();counters.columns=4;target.add_child(counters)
+	_metric(counters, str(int(data.get("online", 0))), "当前在线")
+	_metric(counters, str(int(data.get("matches_live", 0))), "进行中对局")
+	_metric(counters, str(int(data.get("matches_today", 0))), "今日对局")
+	_metric(counters, str(int(totals.get("matches", 0))), "累计对局")
+	var section: VBoxContainer = ui._panel(target)
+	ui._label(section, "胜负榜", 22)
+	var board: Array = data.get("leaderboard", []) if data.get("leaderboard") is Array else []
+	var rank := 0
+	for item in board:
+		if not item is Dictionary: continue
+		rank += 1
+		var row: HBoxContainer = ui._hbox(section)
+		var place: Label = ui._label(row, str(rank), 16, ChaoUI.ACCENT)
+		place.custom_minimum_size.x = 40
+		var name: Label = ui._label(row, str(item.get("name", "")), 16)
+		name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ui._label(row, "%d 胜 %d 负 %d 平" % [int(item.get("wins", 0)), int(item.get("losses", 0)), int(item.get("draws", 0))], 14, ui.MUTED)
+		ui._label(row, _rate(int(item.get("wins", 0)), int(item.get("played", 0))), 14)
+	if board.is_empty(): ui._text(section, "还没有排位对局。两个登录了 BHworks 账户的玩家打完一局联网对战后，这里就会出现记录。", 15, ui.MUTED)
+	var days: Array = data.get("days", []) if data.get("days") is Array else []
+	if not days.is_empty():
+		var daily: VBoxContainer = ui._panel(target)
+		ui._label(daily, "最近每日对局", 22)
+		for index in range(days.size() - 1, maxi(-1, days.size() - 15), -1):
+			var day: Variant = days[index]
+			if not day is Dictionary: continue
+			var row: HBoxContainer = ui._hbox(daily)
+			var date: Label = ui._label(row, str(day.get("date", "")), 15)
+			date.custom_minimum_size.x = 130
+			ui._label(row, "开局 %d · 打完 %d · 最多同时在线 %d" % [int(day.get("matches", 0)), int(day.get("finished", 0)), int(day.get("peak_online", 0))], 14, ui.MUTED)
+	ui._text(section, "统计来自 chao.xiangwu.cc 的联机中继，只包含联网房间里的对局，按北京时间计日。", 13, ui.MUTED)
 
 func _metric(parent:Control,value:String,caption:String)->void:
 	var tile:VBoxContainer=ui._panel(parent)
@@ -142,57 +149,12 @@ func _metric(parent:Control,value:String,caption:String)->void:
 	ui._label(tile,caption,13,ChaoUI.MUTED)
 	ui._label(tile,value,30,ChaoUI.TEXT)
 
-func _percent(value: Variant) -> String:
-	return "—" if value == null else "%.1f%%" % float(value)
+func _rate(wins: int, played: int) -> String:
+	return "—" if played <= 0 else "%.1f%%" % (100.0 * wins / played)
 
-func _card_stats(card: Dictionary) -> void:
-	var panel: VBoxContainer = ui._modal("%s · v%d" % [card.name,card.revision])
-	ui._text(panel, "携带 %d 局 · 胜率 %s\n抽到后 %s（%d 局） · 打出后 %s（%d 局）\n起手 %s（%d 局）" % [card.games,_percent(card.win_rate),_percent(card.drawn_win_rate),card.drawn_games,_percent(card.played_win_rate),card.played_games,_percent(card.opening_win_rate),card.opening_games], 17)
-	if card.win_rate_ci95 != null: ui._text(panel, "胜率 95%% 区间：%.1f%%～%.1f%%" % [card.win_rate_ci95[0],card.win_rate_ci95[1]], 14, ui.MUTED)
-	ui._text(panel, "抽取 %d · 起手 %d · 打出 %d · 烧毁 %d\n总部伤害 %d · 单位伤害 %d · 过量伤害 %d\n击杀 %d · 阵亡 %d · 治疗 %d\n攻击 %d · 推进 %d · 衍生单位 %d\n部署消耗 %d · 行动消耗 %d · 恢复资源 %d\n触发 %d · 反制揭示 %d" % [card.draw,card.opening_draw,card.play,card.burn,card.hq_damage,card.unit_damage,card.overkill,card.kill,card.death,card.heal,card.attack,card.move,card.summon,card.deployment_spent,card.operation_spent,card.kredits_gained,card.trigger,card.counter_reveal], 17)
-
-func _history(target: VBoxContainer) -> void:
-	var result := await store.request("/v1/me/matches?cursor=" + cursor)
-	if not alive or not is_instance_valid(target) or target != body: return
-	if not result.ok: ui._text(target, result.error); return
-	for item in result.data.matches:
-		var row:HBoxContainer=ui._hbox(target)
-		var outcome:Label=ui._label(row,str(item.result),16,ChaoUI.ACCENT);outcome.custom_minimum_size.x=62
-		var name:Button=ui._button(row,str(item.opponent),func():_match_detail(item.match_id));name.size_flags_horizontal=Control.SIZE_EXPAND_FILL;name.alignment=HORIZONTAL_ALIGNMENT_LEFT
-		ui._label(row,"%d 回合"%item.turns,14,ChaoUI.MUTED)
-		ui._label(row,str(item.started_at).replace("T"," ").left(16),13,ChaoUI.MUTED)
-	if result.data.matches.is_empty(): ui._label(target, "暂无对局记录", 16, ui.MUTED)
-	var buttons: HBoxContainer = ui._hbox(target)
-	if cursor != "0": ui._button(buttons, "上一页", func(): cursor = str(maxi(0,int(cursor)-20)); _render())
-	if result.data.next_cursor != null: ui._button(buttons, "下一页", func(): cursor = result.data.next_cursor; _render())
-
-func _match_detail(id: String) -> void:
-	var result := await store.request("/v1/me/matches/" + id)
-	if not alive: return
-	if not result.ok: ui._notify(result.error); return
-	var record: Dictionary = result.data
-	var panel: VBoxContainer = ui._modal("对局详情")
-	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(650,450)
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	panel.add_child(scroll)
-	var list: VBoxContainer = ui._vbox(scroll)
-	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var reasons := {"HQ_DESTROYED":"总部被摧毁", "CONCEDE":"投降", "PLAYER_LEFT":"退出对局", "DISCONNECT_TIMEOUT":"掉线超时", "BOTH_OFFLINE":"双方离线", "IDLE_TIMEOUT":"长时间未操作", "SERVER_ERROR":"服务中断", "SERVER_RESTART":"服务重启"}
-	ui._text(list, "%s  vs  %s\n%d 回合 · %d 秒 · %s" % [record.players[0].display_name,record.players[1].display_name,record.turns,record.get("duration_seconds",0),reasons.get(record.reason,"对局结束")], 18)
-	for player in record.players:
-		ui._label(list, player.display_name, 20, ui.GOLD)
-		for card in player.cards:
-			ui._text(list, "%d× %s v%d   抽到 %d / 打出 %d / 伤害 %d / 触发 %d" % [card.copies,card.name,card.revision,card.draw+card.opening_draw,card.play,card.hq_damage+card.unit_damage,card.trigger], 14)
-	ui._label(list, "逐回合记录", 20, ui.GOLD)
-	var names := {"opening_draw":"起手","draw":"抽牌","burn":"烧牌","play":"打出","deploy":"部署","summon":"召唤","attack":"攻击","move":"推进","damage":"伤害","heal":"治疗","death":"阵亡","kill":"击杀","destroy":"消灭","trigger":"触发","effect":"效果","counter_reveal":"揭示反制","turn_start":"回合开始","concede":"投降","fatigue":"疲劳"}
-	for event in record.events:
-		if not names.has(event.kind): continue
-		var extra := ""
-		if event.has("target_owner"):
-			extra = " → " + str(record.players[int(event.target_owner)].display_name) + (" 总部" if event.get("hq",false) else " 单位")
-		if event.kind == "damage" and int(event.get("attempted",0)) > int(event.amount): extra += "（过量 %d）" % (int(event.attempted) - int(event.amount))
-		if event.kind == "effect":
-			var operations := {"damage":"伤害", "heal":"治疗", "draw":"抽牌", "gain_kredits":"恢复资源", "summon":"召唤", "modify_stats":"调整属性", "grant_keyword":"赋予词条", "set_attack_limit":"调整攻击次数", "modify_operation_cost":"调整行动费", "set_combat_damage_multiplier":"战斗伤害倍率", "destroy":"消灭", "cancel_action":"取消行动"}
-			extra = " · " + str(operations.get(event.get("op",""), ""))
-		ui._text(list, "%d · %s · %s %s  %d%s" % [event.turn,record.players[int(event.owner)].display_name,str(event.get("name","")),names[event.kind],event.amount,extra], 13, ui.MUTED)
+## An ISO 8601 UTC time as local "YYYY-MM-DD HH:MM".
+func _when(iso: String) -> String:
+	if iso.length() < 19: return ""
+	var unix := Time.get_unix_time_from_datetime_string(iso.substr(0, 19))
+	unix += int(Time.get_time_zone_from_system().get("bias", 0)) * 60
+	return Time.get_datetime_string_from_unix_time(unix, true).left(16)

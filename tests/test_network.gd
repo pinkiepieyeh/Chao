@@ -1,6 +1,8 @@
 extends SceneTree
 ## Run two independent Godot processes with -- --role=host|client --port=PORT.
 ## With --relay=ws://127.0.0.1:N/relay --code-file=PATH the same match runs through the online relay instead.
+## Add --token=T (BHworks token) and --expect-names=HOST,CLIENT to check the verified names; tests/run_relay_accounts.mjs
+## runs both with a stand-in account check.
 const Controller = preload("res://scripts/network/match_controller.gd")
 const Runtime = preload("res://scripts/core/card_runtime.gd")
 
@@ -17,6 +19,8 @@ var last_play_request: Dictionary = {}
 var relay := ""
 var mulliganed := false
 var code_file := ""
+var token := ""
+var expect_names: PackedStringArray = []
 
 func _initialize() -> void:
 	for argument in OS.get_cmdline_user_args():
@@ -28,6 +32,10 @@ func _initialize() -> void:
 			relay = argument.trim_prefix("--relay=")
 		elif argument.begins_with("--code-file="):
 			code_file = argument.trim_prefix("--code-file=")
+		elif argument.begins_with("--token="):
+			token = argument.trim_prefix("--token=")
+		elif argument.begins_with("--expect-names="):
+			expect_names = argument.trim_prefix("--expect-names=").split(",")
 	call_deferred("_run")
 
 func _run() -> void:
@@ -63,6 +71,7 @@ func _run() -> void:
 	var error: Error
 	if not relay.is_empty():
 		controller._relay_url = relay
+		controller.account_token = token
 		if role == "host":
 			error = controller.host_online(_fixtures("host"), definitions)
 			controller.multiplayer.multiplayer_peer.room_ready.connect(func(code):
@@ -242,6 +251,9 @@ func _client_end_turn() -> void:
 	controller.submit_action({"type": "end_turn"})
 
 func _finish() -> void:
+	if expect_names.size() == 2:
+		_check(str(controller.state.players[0].commander_name) == expect_names[0], "host shown by verified account name")
+		_check(str(controller.state.players[1].commander_name) == expect_names[1], "client shown by verified account name")
 	await create_timer(0.5 if role == "host" else 0.2).timeout
 	print("NETWORK_PASS ", role, " checks=", checks)
 	controller.leave_game()

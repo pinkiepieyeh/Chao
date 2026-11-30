@@ -1372,15 +1372,6 @@ func _refresh_legacy() -> void:
 func sign_in(invite_code: String, display_name: String) -> Dictionary:
 	return await _account_request("/v1/sessions", {"invite_code":invite_code,"display_name":display_name})
 
-func account_login(username: String, password: String) -> Dictionary:
-	return await _account_request("/v1/accounts/login", {"username":username,"password":password})
-
-func account_register(username: String, password: String, link_existing: bool = false) -> Dictionary:
-	return await _account_request("/v1/account/link" if link_existing else "/v1/accounts/register", {"username":username,"password":password})
-
-func change_password(current_password: String, new_password: String) -> Dictionary:
-	return await _account_request("/v1/account/password", {"current_password":current_password,"new_password":new_password})
-
 func _account_request(path: String, body: Dictionary) -> Dictionary:
 	if _account_busy: return _error("正在登录，请稍后。")
 	_ensure_context()
@@ -1395,25 +1386,6 @@ func _account_request(path: String, body: Dictionary) -> Dictionary:
 	var adopted := await _adopt_account(result)
 	_account_busy = false
 	return adopted
-
-func account_logout() -> Dictionary:
-	if _account_busy: return _error("请等待当前账号操作完成。")
-	_ensure_context()
-	var origin := _bound_server
-	var credential := _bound_token
-	var result := await request("/v1/logout", HTTPClient.METHOD_POST, {})
-	if not result.ok: return result
-	_ensure_context()
-	if origin != _bound_server or credential != _bound_token: return result
-	settings.api_token = ""
-	settings.owner_id = ""
-	_ensure_context()
-	_credentials[origin] = {"api_token":"","owner_id":""}
-	account_identity = {}
-	connection_note = "已连接 · 未登录"
-	save_profile()
-	changed.emit()
-	return result
 
 func _adopt_account(result: Dictionary) -> Dictionary:
 	if not result.ok: return result

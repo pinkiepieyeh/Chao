@@ -1,10 +1,18 @@
 // node --test homeserver/relay.test.mjs   (Node 22: uses the built-in WebSocket client)
 import assert from 'node:assert/strict';
 import {after, test} from 'node:test';
-import {createRelay, LIMITS} from './relay.mjs';
+import {mkdtempSync, readFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createRelay, createStats, LIMITS} from './relay.mjs';
 
-const server = createRelay({limits: {...LIMITS, hostGraceMs: 300, helloMs: 500}, trustProxy: false});
+// Stand-in for the BHworks verify endpoint: two known tokens, one that cannot be checked.
+const accounts = {'token-alice': 'alice', 'token-bob': 'bob'};
+const verify = async token => { if (token === 'token-down') throw new Error('offline'); return accounts[token] ?? null; };
+const statePath = join(mkdtempSync(join(tmpdir(), 'chao-relay-')), 'stats.json');
+const server = createRelay({limits: {...LIMITS, hostGraceMs: 300, helloMs: 500, startEveryMs: 0}, trustProxy: false, verify, stats: createStats(statePath)});
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const base = `http://127.0.0.1:${server.address().port}`;
 const url = `ws://127.0.0.1:${server.address().port}/relay`;
 after(() => server.close());
 
@@ -33,7 +41,7 @@ test('host and guests exchange packets through a room code', async () => {
   guest.send({op: 'join', protocol: PROTOCOL, room: hosted.room.toLowerCase()});
   const joined = await guest.next();
   assert.equal(joined.op, 'joined');
-  assert.deepEqual(await host.next(), {op: 'peer', id: joined.id});
+  assert.deepEqual(await host.next(), {op: 'peer', id: joined.id, name: null});
   guest.socket.send(packet(12345, 'hello host'));
   const atHost = await host.next();
   assert.equal(atHost.readInt32LE(0), joined.id, 'the relay stamps the real sender');
@@ -92,4 +100,80 @@ test('a host that drops can reclaim its room; otherwise the room closes', async 
   again.socket.close();
   await new Promise(resolve => setTimeout(resolve, 5600));
   assert.equal(server.rooms.has(hosted.room), false, 'the room closes after the grace period');
+});
+
+test('accounts: verified names reach the host, refused tokens fall back to guest', async () => {
+  const host = client(); await host.open;
+  host.send({op: 'host', protocol: PROTOCOL, token: 'token-alice'});
+  const hosted = await host.next();
+  assert.equal(hosted.name, 'alice');
+  assert.equal(hosted.auth, undefined);
+  const guest = client(); await guest.open;
+  guest.send({op: 'join', protocol: PROTOCOL, room: hosted.room, token: 'token-bob'});
+  const joined = await guest.next();
+  assert.equal(joined.name, 'bob');
+  assert.deepEqual(await host.next(), {op: 'peer', id: joined.id, name: 'bob'});
+  const forged = client(); await forged.open;
+  forged.send({op: 'join', protocol: PROTOCOL, room: hosted.room, token: 'stolen'});
+  const refused = await forged.next();
+  assert.equal(refused.op, 'joined');
+  assert.equal(refused.name, null);
+  assert.equal(refused.auth, 'invalid');
+  assert.deepEqual(await host.next(), {op: 'peer', id: refused.id, name: null});
+  const offline = client(); await offline.open;
+  offline.send({op: 'join', protocol: PROTOCOL, room: hosted.room, token: 'token-down'});
+  assert.equal((await offline.next()).auth, 'unavailable');
+  await host.next();
+  for (const c of [forged, offline, guest, host]) c.socket.close();
+});
+
+test('statistics: online count, counted matches and the per-account table', async () => {
+  const host = client(); await host.open;
+  host.send({op: 'host', protocol: PROTOCOL, token: 'token-alice'});
+  const hosted = await host.next();
+  const guest = client(); await guest.open;
+  guest.send({op: 'join', protocol: PROTOCOL, room: hosted.room, token: 'token-bob'});
+  const joined = await guest.next(); await host.next();
+  const health = await (await fetch(base + '/relay/health')).json();
+  assert.ok(health.online >= 2);
+  assert.ok(health.accounts_online >= 2);
+  assert.ok(health.rooms >= 1);
+  guest.send({op: 'start', opponent: 1});          // only the host may report
+  host.send({op: 'start', opponent: 999});         // the opponent must be in the room
+  host.send({op: 'start', opponent: joined.id});
+  await new Promise(resolve => setTimeout(resolve, 100));
+  let stats = await (await fetch(base + '/relay/stats')).json();
+  assert.equal(stats.matches_live, 1);
+  assert.deepEqual(stats.live[0].players, [{name: 'alice'}, {name: 'bob'}]);
+  assert.equal(stats.live[0].room, undefined, 'room codes stay private');
+  host.send({op: 'end', winner: 7});               // ignored
+  host.send({op: 'end', winner: 1, turns: 12});
+  await new Promise(resolve => setTimeout(resolve, 100));
+  stats = await (await fetch(base + '/relay/stats')).json();
+  assert.equal(stats.matches_live, 0);
+  assert.equal(stats.totals.finished, 1);
+  assert.equal(stats.recent[0].winner, 1);
+  assert.equal(stats.recent[0].turns, 12);
+  assert.deepEqual(stats.leaderboard.map(row => [row.name, row.wins, row.losses]), [['bob', 1, 0], ['alice', 0, 1]]);
+  const alice = await (await fetch(base + '/relay/stats/player/ALICE')).json();
+  assert.equal(alice.name, 'alice', 'names are matched without case');
+  assert.equal(alice.ranked.losses, 1);
+  assert.equal(alice.ranked.rank, 2);
+  assert.deepEqual([alice.recent[0].opponent, alice.recent[0].result, alice.recent[0].seat, alice.recent[0].ranked], ['bob', 'loss', 0, true]);
+  assert.equal((await fetch(base + '/relay/stats/player/no%20spaces')).status, 400);
+  const nobody = await (await fetch(base + '/relay/stats/player/nobody')).json();
+  assert.deepEqual([nobody.ranked.played, nobody.recent.length, nobody.ranked.rank], [0, 0, null]);
+  // A second match the host never finishes counts as abandoned once the room closes.
+  host.send({op: 'start', opponent: joined.id});
+  await new Promise(resolve => setTimeout(resolve, 100));
+  guest.socket.close(); host.socket.close();
+  await new Promise(resolve => setTimeout(resolve, 5600));
+  stats = await (await fetch(base + '/relay/stats')).json();
+  assert.equal(stats.totals.abandoned, 1);
+  assert.equal(stats.totals.matches, 2);
+  assert.equal(stats.matches_today, 2);
+  const bob = await (await fetch(base + '/relay/stats/player/bob')).json();
+  assert.deepEqual(bob.recent.map(item => item.result), ['abandoned', 'win']);
+  server.stats.flush();
+  assert.equal(JSON.parse(readFileSync(statePath, 'utf8')).totals.finished, 1, 'statistics survive a restart');
 });

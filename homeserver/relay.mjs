@@ -1,15 +1,24 @@
 // Online match relay for 巢战 (homeserver, behind Caddy at wss://chao.xiangwu.cc/relay).
 // A match still runs on the host's own game exactly like a LAN match; the relay only passes the host's packets to the
-// other players and theirs to the host, so no port forwarding is needed. Rooms are named by a short code, no accounts.
-// Dependency-free (Node 18+): node relay.mjs [--port 24680]
+// other players and theirs to the host, so no port forwarding is needed. Rooms are named by a short code.
+// Players may log in with their BHworks account (xiangwu.cc): the relay checks the token and tells the host who joined;
+// without a token they play as guests. Matches are counted for the public statistics (/relay/stats).
+// Dependency-free (Node 18+): node relay.mjs [--port 24680] [--auth <verify URL>] [--state <stats.json>]
 //
 // Text frames carry JSON control messages, binary frames carry game packets:
 //   client -> relay  [int32le target][u8 channel][u8 mode][payload]   (from a guest the target is always the host)
 //   relay  -> client [int32le source][u8 channel][u8 mode][payload]
-// Control: {op:"host",protocol[,room,secret]} -> {op:"hosted",room,secret}; {op:"join",protocol,room} -> {op:"joined",id}
-//          relay -> host {op:"peer",id} / {op:"left",id}; host -> relay {op:"kick",id}; {op:"error",message}
+// Control: {op:"host",protocol[,room,secret][,token]} -> {op:"hosted",room,secret,name[,auth]}
+//          {op:"join",protocol,room[,token]} -> {op:"joined",id,name[,auth]}
+//          relay -> host {op:"peer",id,name} / {op:"left",id}; host -> relay {op:"kick",id}; {op:"error",message}
+//          host -> relay {op:"start",opponent:id} when a match begins, {op:"end",winner:0|1|2[,turns]} when it ends
+//          (0 the host won, 1 the opponent won, 2 draw).
+//   name is the verified account name, or null for a guest. auth is "invalid" when the token was refused (the client
+//   should forget it) or "unavailable" when it could not be checked; either way the player continues as a guest.
+// HTTP: /relay/health, /relay/stats (public summary) and /relay/stats/player/<name> (one account, for the game's profile).
 import {createServer} from 'node:http';
 import {createHash, randomBytes, randomInt} from 'node:crypto';
+import {readFileSync, renameSync, writeFileSync} from 'node:fs';
 
 export const LIMITS = {
   maxFrame: 4 * 1024 * 1024,      // one game packet (snapshots with full decks stay far below this)
@@ -22,14 +31,117 @@ export const LIMITS = {
   idleMs: 6 * 3600 * 1000,
   bytesPerSecond: 8 * 1024 * 1024,
   framesPerSecond: 600,
+  verifyMs: 4000,                 // account check against the BHworks site
+  tokenCacheMs: 5 * 60 * 1000,
+  startEveryMs: 20000,            // a room may begin a counted match at most this often
 };
 const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+const NAME = /^[A-Za-z0-9_]{3,16}$/;
+const DAY = new Intl.DateTimeFormat('en-CA', {timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit'});
+const today = (at = Date.now()) => DAY.format(new Date(at));
 
-export function createRelay({limits = LIMITS, log = () => {}, trustProxy = true} = {}) {
-  const rooms = new Map();          // code -> {code, secret, protocol, host: conn|null, peers: Map<id, conn>, hostLeftAt, touched}
+/** Checks a BHworks token: resolves to the account name, to null for a refused token, and throws when it cannot tell. */
+export function authVerifier(url, {timeoutMs = LIMITS.verifyMs, cacheMs = LIMITS.tokenCacheMs} = {}) {
+  const cache = new Map();
+  return async token => {
+    const hit = cache.get(token);
+    if (hit && Date.now() - hit.at < cacheMs) return hit.name;
+    const response = await fetch(`${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`, {signal: AbortSignal.timeout(timeoutMs)});
+    let name = null;
+    if (response.ok) {
+      const body = await response.json().catch(() => ({}));
+      if (!NAME.test(String(body?.name ?? ''))) throw new Error('verify answered without a valid name');
+      name = body.name;
+    } else if (response.status !== 401 && response.status !== 403) throw new Error(`verify HTTP ${response.status}`);
+    if (cache.size >= 5000) cache.clear();
+    cache.set(token, {name, at: Date.now()});
+    return name;
+  };
+}
+
+/** Match statistics kept in one JSON file. Results come from the hosting game, so they are informational only:
+ *  the per-account table counts just the finished matches between two different logged-in accounts. */
+export function createStats(path, log = () => {}) {
+  const fresh = () => ({version: 1, since: new Date().toISOString(), totals: {matches: 0, finished: 0, abandoned: 0, draws: 0},
+    days: {}, accounts: {}, history: {}, recent: [], peak: {online: 0, at: null}});
+  let data = fresh();
+  if (path) {
+    try { data = {...fresh(), ...JSON.parse(readFileSync(path, 'utf8'))}; }
+    catch (error) { if (error.code !== 'ENOENT') log(`stats file unreadable, starting over: ${error.message}`); }
+  }
+  let timer = null;
+  const write = () => { writeFileSync(`${path}.tmp`, JSON.stringify(data)); renameSync(`${path}.tmp`, path); };
+  const save = () => {
+    if (!path || timer) return;
+    timer = setTimeout(() => {
+      timer = null;
+      try { write(); } catch (error) { log(`stats not saved: ${error.message}`); }
+    }, 1500);
+    timer.unref?.();
+  };
+  const day = (at = Date.now()) => {
+    const key = today(at);
+    if (!data.days[key]) {
+      data.days[key] = {matches: 0, finished: 0, abandoned: 0, peak_online: 0};
+      const keys = Object.keys(data.days).sort();
+      for (const old of keys.slice(0, Math.max(0, keys.length - 90))) delete data.days[old];
+    }
+    return data.days[key];
+  };
+  return {
+    data,
+    online(count) {
+      const row = day();
+      if (count > row.peak_online) { row.peak_online = count; save(); }
+      if (count > data.peak.online) { data.peak = {online: count, at: new Date().toISOString()}; save(); }
+    },
+    started() { data.totals.matches += 1; day().matches += 1; save(); },
+    ended(match, result, winner = null, turns = null) {
+      const now = Date.now();
+      const record = {id: match.id, started: new Date(match.started).toISOString(), ended: new Date(now).toISOString(),
+        duration_s: Math.round((now - match.started) / 1000), players: match.players.map(name => ({name})), result,
+        winner: result === 'finished' && winner !== 2 ? winner : null, draw: result === 'finished' && winner === 2, turns};
+      data.recent.unshift(record);
+      data.recent.length = Math.min(data.recent.length, 200);
+      data.totals[result] += 1;
+      day(now)[result] += 1;
+      if (record.draw) data.totals.draws += 1;
+      const [a, b] = match.players;
+      const ranked = result === 'finished' && Boolean(a && b) && a.toLowerCase() !== b.toLowerCase();
+      // Every logged-in player keeps their last 30 matches, also those against guests or left unfinished.
+      for (const seat of [0, 1]) {
+        const name = match.players[seat];
+        if (!name) continue;
+        const outcome = result !== 'finished' ? 'abandoned' : winner === 2 ? 'draw' : winner === seat ? 'win' : 'loss';
+        const list = data.history[name] ??= [];
+        list.unshift({id: record.id, started: record.started, ended: record.ended, duration_s: record.duration_s, seat,
+          opponent: match.players[1 - seat] ?? null, result: outcome, turns, ranked});
+        list.length = Math.min(list.length, 30);
+      }
+      if (ranked) {
+        for (const [seat, name] of [[0, a], [1, b]]) {
+          const row = data.accounts[name] ??= {played: 0, wins: 0, losses: 0, draws: 0, last: null};
+          row.played += 1; row.last = record.ended;
+          if (winner === 2) row.draws += 1; else if (winner === seat) row.wins += 1; else row.losses += 1;
+        }
+      }
+      save();
+      return record;
+    },
+    flush() {
+      if (timer) { clearTimeout(timer); timer = null; }
+      if (path) write();
+    },
+  };
+}
+
+export function createRelay({limits = LIMITS, log = () => {}, trustProxy = true, verify = null, stats = createStats(null)} = {}) {
+  const rooms = new Map();          // code -> {code, secret, protocol, host: conn|null, peers: Map<id, conn>, hostLeftAt, touched, match, lastStart}
   const perAddress = new Map();     // address -> open connections
   const created = new Map();        // address -> [timestamps]
+  const connections = new Set();
+  const startedAt = Date.now();
 
   const address = request => {
     const socket = request.socket.remoteAddress ?? '';
@@ -49,7 +161,32 @@ export function createRelay({limits = LIMITS, log = () => {}, trustProxy = true}
     }
   };
 
+  const account = conn => ({name: conn.name ?? null, ...(conn.auth ? {auth: conn.auth} : {})});
+
+  function finishMatch(room, result, winner = null, turns = null) {
+    if (!room.match) return;
+    const record = stats.ended(room.match, result, winner, turns);
+    room.match = null;
+    log(`room ${room.code} match ${record.id} ${result}${result === 'finished' ? ` winner=${winner}` : ''}`);
+  }
+
+  /** Resolves the optional BHworks token before the hello is handled. */
+  async function identify(conn, message) {
+    const token = message?.token;
+    if (typeof token !== 'string' || !token) return;
+    if (!verify) { conn.auth = 'unavailable'; return; }
+    if (token.length > 512) { conn.auth = 'invalid'; return; }
+    try {
+      const name = await verify(token);
+      if (name) conn.name = name; else conn.auth = 'invalid';
+    } catch (error) {
+      conn.auth = 'unavailable';
+      log(`account check failed: ${error.message}`);
+    }
+  }
+
   function closeRoom(room, reason) {
+    finishMatch(room, 'abandoned');
     rooms.delete(room.code);
     for (const peer of room.peers.values()) peer.fail(reason);
     if (room.host) room.host.fail(reason);
@@ -66,18 +203,19 @@ export function createRelay({limits = LIMITS, log = () => {}, trustProxy = true}
         if (!room || room.secret !== message.secret || room.host) return conn.fail('房间已失效，请重新建房。');
         room.host = conn; room.hostLeftAt = 0; room.touched = Date.now();
         conn.room = room; conn.id = 1;
-        conn.text({op: 'hosted', room: room.code, secret: room.secret});
+        conn.text({op: 'hosted', room: room.code, secret: room.secret, ...account(conn)});
         return;
       }
       if (rooms.size >= limits.rooms) return conn.fail('服务器房间已满，请稍后再试。');
       const now = Date.now(), recent = (created.get(conn.address) ?? []).filter(at => now - at < 60000);
       if (recent.length >= limits.roomsPerAddressPerMinute) return conn.fail('建房过于频繁，请稍后再试。');
       created.set(conn.address, [...recent, now]);
-      const room = {code: newCode(), secret: randomBytes(18).toString('base64url'), protocol, host: conn, peers: new Map(), hostLeftAt: 0, touched: now};
+      const room = {code: newCode(), secret: randomBytes(18).toString('base64url'), protocol, host: conn, peers: new Map(),
+        hostLeftAt: 0, touched: now, match: null, lastStart: 0};
       rooms.set(room.code, room);
       conn.room = room; conn.id = 1;
-      conn.text({op: 'hosted', room: room.code, secret: room.secret});
-      log(`room ${room.code} hosted (${protocol})`);
+      conn.text({op: 'hosted', room: room.code, secret: room.secret, ...account(conn)});
+      log(`room ${room.code} hosted (${protocol})${conn.name ? ` by ${conn.name}` : ''}`);
       return;
     }
     if (message.op === 'join') {
@@ -90,8 +228,8 @@ export function createRelay({limits = LIMITS, log = () => {}, trustProxy = true}
       do id = randomInt(2, 2147483647); while (room.peers.has(id));
       room.peers.set(id, conn); room.touched = Date.now();
       conn.room = room; conn.id = id;
-      conn.text({op: 'joined', id});
-      room.host.text({op: 'peer', id});
+      conn.text({op: 'joined', id, ...account(conn)});
+      room.host.text({op: 'peer', id, name: conn.name ?? null});
       return;
     }
     conn.fail('无效的请求。');
@@ -99,10 +237,27 @@ export function createRelay({limits = LIMITS, log = () => {}, trustProxy = true}
 
   function control(conn, message) {
     const room = conn.room;
-    if (!room) return hello(conn, message);
-    if (conn.id === 1 && message?.op === 'kick') {
+    if (!room) {
+      if (conn.greeting) return;
+      conn.greeting = true;
+      identify(conn, message).then(() => { if (!conn.closed) hello(conn, message); conn.greeting = false; });
+      return;
+    }
+    if (conn.id !== 1 || room.host !== conn || !message || typeof message !== 'object') return;
+    if (message.op === 'kick') {
       const peer = room.peers.get(Number(message.id));
       if (peer) peer.fail('已被房主移出房间。');
+    } else if (message.op === 'start') {
+      const opponent = room.peers.get(Number(message.opponent)), now = Date.now();
+      if (!opponent || now - room.lastStart < limits.startEveryMs) return;
+      finishMatch(room, 'abandoned');
+      room.lastStart = now;
+      room.match = {id: randomBytes(6).toString('hex'), started: now, players: [conn.name ?? null, opponent.name ?? null]};
+      stats.started();
+    } else if (message.op === 'end') {
+      const {winner, turns} = message;
+      if (![0, 1, 2].includes(winner)) return;
+      finishMatch(room, 'finished', winner, Number.isInteger(turns) && turns >= 0 && turns <= 100000 ? turns : null);
     }
   }
 
@@ -123,6 +278,7 @@ export function createRelay({limits = LIMITS, log = () => {}, trustProxy = true}
   }
 
   function left(conn) {
+    connections.delete(conn);
     const count = (perAddress.get(conn.address) ?? 1) - 1;
     if (count > 0) perAddress.set(conn.address, count); else perAddress.delete(conn.address);
     const room = conn.room;
@@ -151,11 +307,45 @@ export function createRelay({limits = LIMITS, log = () => {}, trustProxy = true}
   }, 5000);
   sweep.unref();
 
+  const live = () => [...rooms.values()].filter(room => room.match);
+  function health() {
+    const names = new Set([...connections].map(conn => conn.name).filter(Boolean));
+    const row = stats.data.days[today()] ?? {matches: 0, finished: 0};
+    return {ok: true, version: 2, online: connections.size, accounts_online: names.size, rooms: rooms.size, matches_live: live().length,
+      matches_today: row.matches, finished_today: row.finished, matches_total: stats.data.totals.matches,
+      peak_online: stats.data.peak.online, uptime_s: Math.round((Date.now() - startedAt) / 1000)};
+  }
+  function publicStats() {
+    const days = Object.entries(stats.data.days).sort(([a], [b]) => a.localeCompare(b)).slice(-30).map(([date, row]) => ({date, ...row}));
+    const leaderboard = Object.entries(stats.data.accounts).map(([name, row]) => ({name, ...row}))
+      .sort((a, b) => b.wins - a.wins || b.played - a.played || a.name.localeCompare(b.name)).slice(0, 50);
+    return {...health(), generated: new Date().toISOString(), since: stats.data.since, totals: stats.data.totals, peak: stats.data.peak,
+      live: live().map(room => ({started: new Date(room.match.started).toISOString(), players: room.match.players.map(name => ({name}))})),
+      days, leaderboard, recent: stats.data.recent.slice(0, 50)};
+  }
+
+  function playerStats(name) {
+    const key = Object.keys(stats.data.history).find(item => item.toLowerCase() === name.toLowerCase())
+      ?? Object.keys(stats.data.accounts).find(item => item.toLowerCase() === name.toLowerCase()) ?? name;
+    const row = stats.data.accounts[key] ?? {played: 0, wins: 0, losses: 0, draws: 0, last: null};
+    const rank = row.played ? Object.values(stats.data.accounts).filter(other => other.wins > row.wins).length + 1 : null;
+    return {name: key, ranked: {...row, rank}, recent: stats.data.history[key] ?? [],
+      online: [...connections].some(conn => conn.name && conn.name.toLowerCase() === key.toLowerCase())};
+  }
+
   const server = createServer((request, response) => {
-    if (request.url === '/relay/health' || request.url === '/health') {
-      response.writeHead(200, {'content-type': 'application/json'});
-      response.end(JSON.stringify({ok: true, rooms: rooms.size}));
-      return;
+    const path = request.url.split('?')[0];
+    const json = (body, status = 200) => {
+      response.writeHead(status, {'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'access-control-allow-origin': '*'});
+      response.end(JSON.stringify(body));
+    };
+    if (path === '/relay/health' || path === '/health') return json(health());
+    if (path === '/relay/stats' || path === '/stats') return json(publicStats());
+    const player = path.match(/^\/(?:relay\/)?stats\/player\/([^/]+)$/);
+    if (player) {
+      let name = '';
+      try { name = decodeURIComponent(player[1]); } catch {}
+      return NAME.test(name) ? json(playerStats(name)) : json({error: 'invalid name'}, 400);
     }
     response.writeHead(426, {'content-type': 'text/plain; charset=utf-8'});
     response.end('巢战联机中继：请在游戏里使用联网房间。\n');
@@ -181,10 +371,13 @@ export function createRelay({limits = LIMITS, log = () => {}, trustProxy = true}
       binary: data => packet(conn, data),
       closed: () => left(conn),
     });
+    connections.add(conn);
+    stats.online(connections.size);
     setTimeout(() => { if (!conn.room) conn.fail('连接准备超时。'); }, limits.helloMs).unref();
   });
 
   server.rooms = rooms;
+  server.stats = stats;
   return server;
 }
 
@@ -193,7 +386,8 @@ class Connection {
   constructor(socket, address, limits, handlers) {
     this.socket = socket; this.address = address; this.limits = limits; this.handlers = handlers;
     this.buffer = Buffer.alloc(0); this.fragments = []; this.fragmentOp = 0; this.closed = false;
-    this.room = null; this.id = 0; this.window = {at: Date.now(), bytes: 0, frames: 0};
+    this.room = null; this.id = 0; this.name = null; this.auth = ''; this.greeting = false;
+    this.window = {at: Date.now(), bytes: 0, frames: 0};
     socket.on('data', chunk => this.receive(chunk));
     socket.on('close', () => this.finish());
     socket.on('error', () => this.finish());
@@ -280,8 +474,12 @@ class Connection {
 }
 
 if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith('relay.mjs')) {
-  const index = process.argv.indexOf('--port');
-  const port = index > 0 ? Number(process.argv[index + 1]) : Number(process.env.PORT ?? 24680);
-  const server = createRelay({log: message => console.log(new Date().toISOString(), message)});
-  server.listen(port, '127.0.0.1', () => console.log(`relay listening on 127.0.0.1:${port}`));
+  const option = (name, fallback) => { const index = process.argv.indexOf(name); return index > 0 ? process.argv[index + 1] : fallback; };
+  const port = Number(option('--port', process.env.PORT ?? 24680));
+  const log = message => console.log(new Date().toISOString(), message);
+  const auth = option('--auth', '');
+  const stats = createStats(option('--state', ''), log);
+  const server = createRelay({log, stats, verify: auth ? authVerifier(auth) : null});
+  server.listen(port, '127.0.0.1', () => console.log(`relay listening on 127.0.0.1:${port}${auth ? ' (accounts on)' : ''}`));
+  for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => { try { stats.flush(); } finally { process.exit(0); } });
 }

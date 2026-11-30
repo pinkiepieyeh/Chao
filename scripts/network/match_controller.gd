@@ -19,6 +19,8 @@ var _emote_inflight := 0
 signal state_changed
 signal notice(message: String)
 signal status_changed
+## The relay refused the BHworks token given in account_token.
+signal account_invalid
 
 var state: Dictionary = {}
 var faction_catalog: Dictionary = {}
@@ -59,6 +61,9 @@ var _resume_token := ""
 var _address := ""
 ## Room code of an online (relay) match; empty for LAN.
 var online_code := ""
+## BHworks token for online rooms; empty plays as a guest. Verified names replace the self-chosen commander names.
+var account_token := ""
+var _result_reported := false
 var _relay_url := RelayPeer.URL
 var _port := 24567
 var _suspended := false
@@ -203,6 +208,7 @@ func host_online(deck: Array, keyword_defs: Array) -> Error:
 		return error
 	peer.room_ready.connect(func(code: String):
 		online_code = code
+		if not peer.account_name.is_empty(): _match_names[0] = peer.account_name
 		if mode == "host" and not connected: _set_status("联网房间 %s · 把房间号告诉对手" % code)
 	)
 	mode = "host"
@@ -258,6 +264,11 @@ static func _valid_code(code: String) -> bool:
 func _relay() -> RelayPeer:
 	var peer := RelayPeer.new()
 	peer.url = _relay_url
+	peer.token = account_token
+	peer.auth_invalid.connect(func():
+		account_token = ""
+		account_invalid.emit()
+	)
 	peer.relay_error.connect(func(message: String):
 		_set_status(message)
 		notice.emit(message)
@@ -685,6 +696,7 @@ func _hello(message: Dictionary) -> void:
 	_match_sins[1] = str(message.get("main_sin", "")) if message.get("main_sin") is String else ""
 	_match_factions[1] = selection.main_faction_id
 	_match_names[1] = str(message.get("commander_name","对方指挥官"))
+	if not _verified_name(sender).is_empty(): _match_names[1] = _verified_name(sender)
 	_match_characters[1] = str(message.get("character_id",""))
 	_keywords = merged.keywords.duplicate(true)
 	_remote_peer = sender
@@ -693,6 +705,8 @@ func _hello(message: Dictionary) -> void:
 	connected = true
 	_set_status(_match_label() + " · 房主裁定")
 	_welcome.rpc_id(sender, {"protocol": PROTOCOL, "match_id": _match_id, "resume_token": _resume_token})
+	_result_reported = false
+	if multiplayer.multiplayer_peer is RelayPeer: multiplayer.multiplayer_peer.report({"op": "start", "opponent": sender})
 	_refresh_views()
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -714,6 +728,7 @@ func _watch(message: Dictionary) -> void:
 		return
 	_handshakes.erase(sender)
 	var name: String = message.commander_name.strip_edges()
+	if not _verified_name(sender).is_empty(): name = _verified_name(sender)
 	_spectators[sender] = {"seat": int(message.followed_player), "name": name if not name.is_empty() else "观众"}
 	_watch_welcome.rpc_id(sender, {"protocol": PROTOCOL, "match_id": _match_id})
 	notice.emit("%s 正在观战（跟随%s）" % [str(_spectators[sender].name), "房主" if int(message.followed_player) == 0 else "对手"])
@@ -827,7 +842,20 @@ func _sync_request(message: Dictionary) -> void:
 	if mode == "host" and sender == _remote_peer and _rate_ok(sender) and _exact_keys(message, ["match_id"]) and message.match_id == _match_id:
 		_send_view(1)
 
+## Host of an online room: the verified BHworks name of a peer, empty for a guest or on LAN.
+func _verified_name(peer_id: int) -> String:
+	return multiplayer.multiplayer_peer.peer_name(peer_id) if multiplayer.multiplayer_peer is RelayPeer else ""
+
+## Host of an online room: reports the finished match once for the public statistics.
+func _report_result() -> void:
+	if mode != "host" or _result_reported or _engine == null or not multiplayer.multiplayer_peer is RelayPeer: return
+	var winner := int(_engine.state.get("winner", -1))
+	if winner in [0, 1, 2]:
+		_result_reported = true
+		multiplayer.multiplayer_peer.report({"op": "end", "winner": winner, "turns": int(_engine.state.get("turn", 0))})
+
 func _refresh_views() -> void:
+	_report_result()
 	var views := {}
 	_send_view(0, views)
 	if mode == "host" and _remote_peer != 0:

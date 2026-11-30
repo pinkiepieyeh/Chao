@@ -3,14 +3,22 @@ extends MultiplayerPeerExtension
 ## Online rooms through the homeserver relay (homeserver/relay.mjs). It behaves like ENetMultiplayerPeer for
 ## match_controller: the host is peer 1 and runs the match, guests talk only to the host. The relay forwards packets
 ## and never sees or changes the game rules; WebSocket keeps every packet reliable and in order.
+## With a BHworks token the relay reports the verified account names; without one the player is a guest.
 
 const URL := "wss://chao.xiangwu.cc/relay"
 const BUFFER := 8 * 1024 * 1024
 
 signal room_ready(code: String)
 signal relay_error(message: String)
+## The relay refused the stored BHworks token (expired or the password changed); the player continues as a guest.
+signal auth_invalid
 
 var url := URL
+## BHworks token sent with the hello, empty for a guest.
+var token := ""
+## Verified account name of this player, empty for a guest.
+var account_name := ""
+var _names: Dictionary = {}
 var room_code := ""
 var _secret := ""
 var _protocol := ""
@@ -71,9 +79,12 @@ func _poll() -> void:
 		if _hosting:
 			var hello := {"op": "host", "protocol": _protocol}
 			if not _secret.is_empty(): hello.merge({"room": room_code, "secret": _secret})
+			if not token.is_empty(): hello["token"] = token
 			_send_control(hello)
 		else:
-			_send_control({"op": "join", "protocol": _protocol, "room": room_code})
+			var hello := {"op": "join", "protocol": _protocol, "room": room_code}
+			if not token.is_empty(): hello["token"] = token
+			_send_control(hello)
 	while _socket.get_available_packet_count() > 0:
 		var data := _socket.get_packet()
 		if _socket.was_string_packet(): _control(JSON.parse_string(data.get_string_from_utf8()))
@@ -87,6 +98,12 @@ func _poll() -> void:
 
 func _control(message: Variant) -> void:
 	if not message is Dictionary: return
+	if str(message.get("op", "")) in ["hosted", "joined"]:
+		var verified: Variant = message.get("name")
+		account_name = verified if verified is String and verified.length() <= 16 else ""
+		if str(message.get("auth", "")) == "invalid":
+			token = ""
+			auth_invalid.emit()
 	match str(message.get("op", "")):
 		"hosted":
 			room_code = str(message.get("room", ""))
@@ -107,18 +124,32 @@ func _control(message: Variant) -> void:
 					_send_control({"op": "kick", "id": id})
 					return
 				_peers[id] = true
+				var verified: Variant = message.get("name")
+				if verified is String and verified.length() <= 16: _names[id] = verified
 				peer_connected.emit(id)
 		"left":
 			var id := int(message.get("id", 0))
+			_names.erase(id)
 			if _peers.erase(id): peer_disconnected.emit(id)
 		"error":
 			relay_error.emit(str(message.get("message", "联机服务出错")))
+
+## Host only: the verified account name of a guest, empty for a guest without an account.
+func peer_name(id: int) -> String:
+	return str(_names.get(id, ""))
+
+## Host only: tells the relay that a match began ({op: "start", opponent}) or ended ({op: "end", winner, turns})
+## for the public statistics.
+func report(message: Dictionary) -> void:
+	if _hosting and _status == MultiplayerPeer.CONNECTION_CONNECTED and _socket.get_ready_state() == WebSocketPeer.STATE_OPEN:
+		_send_control(message)
 
 ## The relay connection dropped. A host keeps its room for a minute and reconnects to it; guests reconnect through
 ## match_controller's resume token, exactly as after an ENet drop.
 func _lost() -> void:
 	for id in _peers.keys():
 		_peers.erase(id)
+		_names.erase(id)
 		peer_disconnected.emit(id)
 	if _hosting and not _secret.is_empty():
 		var now := Time.get_ticks_msec() / 1000.0
@@ -193,6 +224,7 @@ func _is_refusing_new_connections() -> bool:
 
 func _disconnect_peer(peer: int, _force: bool) -> void:
 	if _hosting and _peers.erase(peer):
+		_names.erase(peer)
 		_send_control({"op": "kick", "id": peer})
 		peer_disconnected.emit(peer)
 	elif not _hosting and peer == 1:
@@ -202,5 +234,6 @@ func _close() -> void:
 	_secret = ""
 	_socket.close()
 	_peers.clear()
+	_names.clear()
 	_incoming.clear()
 	_status = MultiplayerPeer.CONNECTION_DISCONNECTED

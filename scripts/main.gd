@@ -10,6 +10,7 @@ const DeckDropScript = preload("res://scripts/ui/deck_drop_zone.gd")
 const DeckStripScript = preload("res://scripts/ui/deck_strip.gd")
 const BattleViewScript = preload("res://scripts/ui/battle_view.gd")
 const ScreenLayout = preload("res://scripts/ui/screen_layout.gd")
+const BHAccount = preload("res://scripts/network/bh_account.gd")
 const CREAM := Color("eeeeee")
 const MUTED := Color("a3a3a3")
 const GOLD := Color("d2d2d2")
@@ -69,6 +70,8 @@ var selected_hand := ""
 var selected_unit := -1
 var host_address := "127.0.0.1"
 var online_room_code := ""
+## Increments to stop a running browser login.
+var bh_device_serial := 0
 var port_number := 24567
 const CardSeries = preload("res://scripts/core/card_series.gd")
 var library_series := 0
@@ -176,6 +179,11 @@ func _ready() -> void:
 	match_controller.state_changed.connect(_battle_updated)
 	match_controller.notice.connect(_notify)
 	match_controller.status_changed.connect(_match_status)
+	match_controller.account_invalid.connect(func():
+		BHAccount.clear()
+		_notify("BHworks 登录已失效（可能修改过密码），本局以游客身份联机。请重新登录。")
+		if page == "network": _render()
+	)
 	_build_shell()
 	resized.connect(_update_screen_margins)
 	_render()
@@ -266,9 +274,7 @@ func _build_shell() -> void:
 	page_title_zh.add_theme_constant_override("line_spacing",0);page_title_zh.custom_minimum_size.y=40
 	_spacer(shell_header)
 	connection_badge=_label(shell_header,"",12,ChaoUI.INK_MUTED)
-	account_button=_button(shell_header,"登录",func():
-		if store.authenticated:_navigate("profile")
-		else:_account_dialog("login"))
+	account_button=_button(shell_header,"档案",func():_navigate("profile"))
 	ChaoUI.skin_button(account_button,false,"user-round")
 	account_button.visible=false
 	shell_line=HSeparator.new();shell_box.add_child(shell_line);shell_line.visible=false
@@ -2476,6 +2482,7 @@ func _network_lobby() -> void:
 	_button(practice,"编辑当前牌组",func():_navigate("library"))
 	var online:=_panel(side);_label(online,"联网对战",21);_label(online,"ONLINE",11,GOLD)
 	_text(online,"通过 chao.xiangwu.cc 联机，不需要同一局域网，也不用设置端口。建房后把房间号告诉对手。",14,MUTED)
+	_bh_account_row(online)
 	var online_actions:=_hbox(online)
 	_button(online_actions,"创建房间",_host_online,true)
 	_button(online_actions,"加入房间",_online_join_dialog.bind(false))
@@ -2483,6 +2490,112 @@ func _network_lobby() -> void:
 	var lan:=_panel(side);_label(lan,"局域网",21);_button(lan,"直连设备",_lan_dialog)
 	if match_controller.mode!="menu":
 		_button(lan,"返回进行中的对局",func():_navigate("battle"))
+
+## BHworks account line in the online panel: logged in, the relay shows the account name to the other players;
+## otherwise the player joins rooms as a guest.
+func _bh_account_row(parent: Control) -> void:
+	var row:=_hbox(parent,10)
+	var account:=BHAccount.account_name()
+	_text(row,("BHworks 账户：" + account) if not account.is_empty() else "未登录 · 以游客身份联机",14,GREEN if not account.is_empty() else MUTED)
+	_spacer(row)
+	if account.is_empty():
+		_button(row,"登录",_bh_login_dialog)
+		_button(row,"注册  ↗",func():OS.shell_open(BHAccount.REGISTER_URL))
+	else:
+		_button(row,"退出登录",func():
+			BHAccount.clear()
+			_notify("已退出 BHworks 账户。")
+			_render()
+		)
+
+func _bh_login_dialog() -> void:
+	var panel := _modal("登录 BHworks 账户")
+	_text(panel, "和地下城联机共用的账户。登录后联网对战会显示你的账号名；本机只保存登录凭证，不保存密码，30 天后需重新登录。", 14, MUTED)
+	_button(panel, "在浏览器中登录", _bh_browser_login, true)
+	_text(panel, "推荐：在 xiangwu.cc 网页上登录并确认，不用在游戏里输入密码。用 GitHub 登录 BHworks 的账户只能用这种方式。", 13, MUTED)
+	_label(panel, "或用账号密码登录", 16, MUTED)
+	_label(panel, "账号名", 16, MUTED)
+	var username := _line(panel, "", "3～16 个英文字母、数字或下划线")
+	username.max_length = 16
+	_label(panel, "密码", 16, MUTED)
+	var password := _line(panel, "", "密码")
+	password.secret = true
+	password.max_length = 128
+	var busy := [false]
+	var submit := func():
+		if busy[0]: return
+		busy[0] = true
+		var result: Dictionary = await BHAccount.login(self, username.text, password.text)
+		busy[0] = false
+		if not result.ok:
+			_notify(result.error)
+			return
+		_close_modal()
+		_notify("已登录 BHworks：" + str(result.name))
+		_render()
+	password.text_submitted.connect(func(_value): submit.call())
+	_button(panel, "用密码登录", submit)
+	_button(panel, "没有账户？在 xiangwu.cc 注册  ↗", func(): OS.shell_open(BHAccount.REGISTER_URL))
+	_button(panel, "忘记密码或管理账户  ↗", func(): OS.shell_open(BHAccount.ACCOUNT_URL))
+
+## Browser login: the game shows a code, the player confirms it on xiangwu.cc (password or GitHub), and the game
+## polls until the site hands over the token. Closing the dialog stops the polling.
+func _bh_browser_login() -> void:
+	bh_device_serial += 1
+	var serial := bh_device_serial
+	var panel := _modal("在浏览器中登录")
+	var status := _text(panel, "正在向 xiangwu.cc 申请登录码…", 15, MUTED)
+	var started: Dictionary = await BHAccount.device_start(self)
+	if serial != bh_device_serial or not is_instance_valid(panel) or not panel.is_inside_tree(): return
+	if not started.ok:
+		status.text = started.error
+		_button(panel, "重试", _bh_browser_login, true)
+		return
+	status.text = "已在浏览器中打开 xiangwu.cc。登录后核对页面上的登录码与下面一致，再点“确认授权”。"
+	var code := _label(panel, str(started.user_code), 40, GOLD)
+	code.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var waiting := _text(panel, "等待确认…", 14, MUTED)
+	_button(panel, "重新打开浏览器  ↗", func(): OS.shell_open(started.verify_url))
+	_button(panel, "取消", func():
+		bh_device_serial += 1
+		_close_modal()
+	)
+	OS.shell_open(started.verify_url)
+	var interval := float(started.interval)
+	var deadline := Time.get_ticks_msec() / 1000.0 + float(started.expires_in)
+	var failures := 0
+	while true:
+		await get_tree().create_timer(interval).timeout
+		if serial != bh_device_serial or not is_instance_valid(panel) or not panel.is_inside_tree(): return
+		if Time.get_ticks_msec() / 1000.0 > deadline:
+			waiting.text = "登录码已过期，请重新开始。"
+			_button(panel, "重新开始", _bh_browser_login, true)
+			return
+		var reply: Dictionary = await BHAccount.device_poll(self, started.device_code)
+		if serial != bh_device_serial or not is_instance_valid(panel) or not panel.is_inside_tree(): return
+		match str(reply.status):
+			"ok":
+				bh_device_serial += 1
+				_close_modal()
+				_notify("已登录 BHworks：" + str(reply.name))
+				_render()
+				return
+			"pending":
+				failures = 0
+				interval = float(reply.get("interval", interval))
+			"slow_down":
+				interval = maxf(interval, float(reply.get("interval", interval))) + 2.0
+			"offline":
+				failures += 1
+				interval = minf(interval * 1.5, 20.0)
+				waiting.text = "网络不稳定，正在重试…（第 %d 次）" % failures
+			"denied":
+				waiting.text = "已在浏览器中取消登录。"
+				return
+			_:
+				waiting.text = str(reply.get("error", "登录码已失效，请重新开始。"))
+				_button(panel, "重新开始", _bh_browser_login, true)
+				return
 
 func _lan_dialog() -> void:
 	var network := _modal("局域网直连")
@@ -2642,6 +2755,7 @@ func _prepare_match() -> Dictionary:
 func _host_online() -> void:
 	var deck := _prepare_match()
 	if deck.is_empty(): return
+	match_controller.account_token = BHAccount.token()
 	var err: int = match_controller.host_online(deck.deck, deck.get("keyword_definitions", store.keyword_definitions))
 	if err != OK: _notify("联网房间创建失败：" + error_string(err)); return
 	var announce := func(_code := ""):
@@ -2664,6 +2778,7 @@ func _online_join_dialog(watch: bool) -> void:
 				_close_modal()
 				if not _can_begin_match(): return
 				match_controller.commander_name = str(store.account_identity.get("display_name",store.settings.get("player_name","指挥官")))
+				match_controller.account_token = BHAccount.token()
 				var err: int = match_controller.watch_online(online_room_code, seat)
 				if err != OK: _notify("观战失败：" + ("请输入 6 位房间号" if err == ERR_INVALID_PARAMETER else error_string(err))); return
 				_navigate("battle")
@@ -2673,6 +2788,7 @@ func _online_join_dialog(watch: bool) -> void:
 		_close_modal()
 		var deck := _prepare_match()
 		if deck.is_empty(): return
+		match_controller.account_token = BHAccount.token()
 		var err: int = match_controller.join_online(online_room_code, deck.deck, deck.get("keyword_definitions", store.keyword_definitions))
 		if err != OK: _notify("加入失败：" + ("请输入 6 位房间号" if err == ERR_INVALID_PARAMETER else error_string(err))); return
 		_navigate("battle")
@@ -2987,62 +3103,6 @@ func _audio_controls(panel:VBoxContainer) -> void:
 			if not str(entry.get("credits","")).is_empty():_text(info,str(entry.credits),17,MUTED)
 		_text(info,"Live2D 由 GDCubism 绘制，使用 Live2D Cubism SDK；Cubism Core 按 Live2D Proprietary Software License 提供。",13,MUTED)
 	)
-
-func _account_dialog(mode: String) -> void:
-	var title := "登录账号" if mode == "login" else ("绑定账号" if mode == "link" else "注册账号")
-	var panel := _modal(title)
-	_label(panel, "账号", 16, MUTED)
-	var username := _line(panel, "", "2～32 个字符")
-	username.max_length = 32
-	_label(panel, "密码", 16, MUTED)
-	var password := _line(panel, "", "10～128 个字符")
-	password.secret = true
-	password.max_length = 128
-	var confirmation: LineEdit
-	if mode != "login":
-		_label(panel, "确认密码", 16, MUTED)
-		confirmation = _line(panel, "", "再次输入密码")
-		confirmation.secret = true
-		confirmation.max_length = 128
-	_button(panel, title, func():
-		if mode != "login" and password.text != confirmation.text:
-			_notify("两次输入的密码不一致。")
-			return
-		var result := await store.account_login(username.text.strip_edges(), password.text) if mode == "login" else await store.account_register(username.text.strip_edges(), password.text, mode == "link")
-		if not result.ok:
-			_notify(result.error)
-			return
-		_close_modal()
-		if store.account_identity.get("must_change_password", false): _password_dialog()
-		else: _notify("已登录" if mode == "login" else "账号已绑定" if mode == "link" else "注册成功")
-	, true)
-	if mode == "login": _button(panel, "注册账号", func(): _account_dialog("register"))
-	elif mode == "register": _button(panel, "返回登录", func(): _account_dialog("login"))
-
-func _password_dialog() -> void:
-	var panel := _modal("修改初始密码" if store.account_identity.get("must_change_password", false) else "修改密码")
-	_label(panel, "当前密码", 16, MUTED)
-	var current := _line(panel, "", "当前密码")
-	current.secret = true
-	current.max_length = 128
-	_label(panel, "新密码", 16, MUTED)
-	var password := _line(panel, "", "10～128 个字符")
-	password.secret = true
-	password.max_length = 128
-	_label(panel, "确认新密码", 16, MUTED)
-	var confirmation := _line(panel, "", "再次输入新密码")
-	confirmation.secret = true
-	confirmation.max_length = 128
-	_button(panel, "保存密码", func():
-		if password.text != confirmation.text:
-			_notify("两次输入的新密码不一致。")
-			return
-		var result := await store.change_password(current.text, password.text)
-		if result.ok:
-			_close_modal()
-			_notify("密码已更新")
-		else: _notify(result.error)
-	, true)
 
 func _store_changed() -> void:
 	if is_instance_valid(emotes) and emotes.bind_store(store) and not _boot_loading: emotes.refresh()
