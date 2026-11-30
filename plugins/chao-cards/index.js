@@ -3,7 +3,7 @@ import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {defineTool} from '@deepseek-ai/dsh-tools';
 import {BUNDLED_SKILL_RANK} from '@deepseek-ai/dsh-skill';
-import {PLUGIN_VERSION, cardSchema, catalogView, getCard, rulesPage, savePack, trialCard, validateCard} from './lib/cards.mjs';
+import {PLUGIN_VERSION, cardSchema, catalogView, effectTool, getCard, rulesPage, savePack, trialCard, validateCard} from './lib/cards.mjs';
 import {prStatus, reportIssue, submitPack, updatePack} from './lib/github.mjs';
 import {bypassReason} from './lib/guard.mjs';
 import {approvePr, publishInbox, reviewQueue} from './lib/review.mjs';
@@ -90,6 +90,20 @@ export function apply(ctx) {
   }));
 
   ctx.tools.register(defineTool({
+    name: 'chao_effects',
+    description: '卡牌战斗特效（media.effects）。action=list 列出时机和内置特效；action=get 取一个内置特效的完整配方，可以照着改；action=check 校验一份 chao-vfx-v1 配方，返回时长、粒子数和哈希。配方格式见 chao_card_schema section=vfx。',
+    parameters: {
+      action: {type: 'string', description: 'list、get 或 check，默认 list'},
+      id: {type: 'string', description: 'action=get 时的内置特效 id，例如 builtin:hit_large'},
+      recipe: {type: 'object', additionalProperties: true, description: 'action=check 时要校验的配方对象'},
+    },
+    output: text,
+    async execute(args) {
+      return json(effectTool({action: args.action ?? 'list', id: args.id ?? '', recipe: args.recipe ?? null}));
+    },
+  }));
+
+  ctx.tools.register(defineTool({
     name: 'chao_catalog',
     description: '查询游戏现有内容。kind=keywords 查可用词条，kind=factions 查阵营及 faction_id，kind=cards 查已有卡牌及其 card_id。',
     parameters: {
@@ -121,7 +135,7 @@ export function apply(ctx) {
     parameters: {card: cardParameter, replaces: replacesParameter, art_path: artParameter},
     output: text,
     async execute(args) {
-      const {compiled, ...result} = await validateCard(args.card, {replaces: args.replaces, artPath: args.art_path});
+      const {compiled, effect_texts: _effects, ...result} = await validateCard(args.card, {replaces: args.replaces, artPath: args.art_path});
       return json(result);
     },
   }));

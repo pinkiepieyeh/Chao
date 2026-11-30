@@ -61,6 +61,32 @@ var watermark: TextureRect
 static var _art_shade: GradientTexture2D
 static var _art_fade: GradientTexture2D
 var _metal_finish: ShaderMaterial
+## 0.18.0 foil finish (FoilCollection ranks). -1 shows the local collection's finish for this card; enemy cards stay plain.
+var foil_override := -1
+var _foil_tilt: Node
+
+## Viewing angle for foil cards: the pointer over the card, the phone's tilt, or a slow idle drift. The shader turns
+## it into a glare that slides across the card and rainbow and glitter that appear only at certain angles (parallax).
+class FoilTilt extends Node:
+	var face: Control
+	var tilt := Vector2.ZERO
+	var seed := 0.0
+	var base := Vector3.ZERO
+	func _process(delta: float) -> void:
+		if not is_instance_valid(face) or not face.is_visible_in_tree() or not face.material is ShaderMaterial: return
+		var t := Time.get_ticks_msec() / 1000.0
+		var target := Vector2(sin(t * 0.35 + seed * 6.0), cos(t * 0.27 + seed * 4.0)) * 0.22
+		var rect := face.get_global_rect()
+		var mouse := face.get_global_mouse_position()
+		var accel := Input.get_accelerometer()
+		if accel.length() > 0.5:
+			if base == Vector3.ZERO: base = accel
+			base = base.lerp(accel, delta * 0.2)
+			target = Vector2(clampf((accel.y - base.y) / 3.0, -1.0, 1.0), clampf((accel.x - base.x) / 3.0, -1.0, 1.0))
+		elif rect.grow(24).has_point(mouse) and rect.size.x > 0:
+			target = ((mouse - rect.get_center()) / (rect.size * 0.5)).clamp(Vector2(-1.2, -1.2), Vector2(1.2, 1.2))
+		tilt = tilt.lerp(target, 1.0 - exp(-delta * 7.0))
+		(face.material as ShaderMaterial).set_shader_parameter("foil_tilt", tilt)
 
 
 func _has_point(point: Vector2) -> bool:
@@ -142,7 +168,7 @@ func _refresh_tooltip() -> void:
 		tooltip_text = ""
 		return
 	if spec.is_empty(): return
-	var title := str(spec.get("name", "未命名"))
+	var title := (" · ".join(PackedStringArray(spec.get("prefixes", []).map(func(p): return str(p)))) + " · " if not spec.get("prefixes", []).is_empty() else "") + str(spec.get("name", "未命名")) + ("（%s）" % CardRuntime.level_label(spec) if spec.has("level") else "")
 	var kind := str((spec.get("unit_class") if spec.get("unit_class") != null else spec.get("kind", "order")))
 	var summary := "%s · 费用 %d" % [CLASS_NAMES.get(kind, "指令"), int(spec.get("cost", 0))]
 	if spec.get("kind", "unit") == "unit":
@@ -234,12 +260,27 @@ func _draw() -> void:
 	_metal_finish.set_shader_parameter("face_size",FIELD_BODY if compact else FULL_CARD_SIZE)
 	_metal_finish.set_shader_parameter("artwork_rect",Vector4(art_area.position.x,art_area.position.y,art_area.end.x,art_area.end.y))
 	_metal_finish.set_shader_parameter("has_artwork",artwork!=null)
+	_metal_finish.set_shader_parameter("foil",foil_finish())
+	if foil_finish() > 0 and _foil_tilt == null:
+		_foil_tilt = FoilTilt.new()
+		_foil_tilt.face = self
+		_foil_tilt.seed = float(hash(str(spec.get("name",""))) % 997) / 997.0
+		add_child(_foil_tilt)
+	elif foil_finish() == 0 and _foil_tilt != null:
+		_foil_tilt.queue_free()
+		_foil_tilt = null
+	_metal_finish.set_shader_parameter("foil_seed",float(hash(str(spec.get("name",""))) % 997) / 997.0)
 	draw_set_transform(print_rect.position, 0, Vector2.ONE * (print_rect.size.x / canvas.x))
 	if compact: _draw_field_card()
 	else: _draw_full_card()
 	_faction_pattern(canvas)
 	draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
 	_refresh_tooltip()
+
+func foil_finish() -> int:
+	if foil_override >= 0: return foil_override
+	if enemy or spec.is_empty(): return 0
+	return FoilCollection.finish_for(spec)
 
 static func full_size(width: float) -> Vector2:
 	return Vector2(width,width*(FULL_CARD_SIZE.y+RARITY_FOOTER_HEIGHT)/FULL_CARD_SIZE.x)
@@ -647,6 +688,7 @@ func _draw_full_card() -> void:
 		draw_rect(marker,CARD_INK)
 		_class_icon(marker.grow(-5),str(spec.kind),PRINT)
 	_rules(layout);_rarity()
+	_identity_marks(false)
 	if hand_mode and can_act and not disabled:
 		# A fixed light remains exposed in the hand fan, above artwork and header.
 		draw_style_box(_playable_strip(),Rect2(8,3,FULL_CARD_SIZE.x-16,4))
@@ -655,6 +697,39 @@ func _draw_full_card() -> void:
 func printed_art_rect() -> Rect2:
 	if compact:return Rect2(3,35,124,132)
 	return Rect2(3,35,246,183) if _is_unit() else Rect2(3,3,246,float(rules_layout().art_bottom)-3)
+
+## 0.18.0 risk-level colours, ZAYIN to ALEPH; roman levels use gold.
+const LEVEL_COLORS := [Color("3fbf7f"), Color("4a8fe0"), Color("e3c043"), Color("a160d8"), Color("e04848")]
+const RAMPANT := Color("e04848")
+
+## The level square in the art's top-left corner, and the prefixes beside it (full cards only).
+func _identity_marks(field: bool) -> void:
+	if spec.is_empty(): return
+	var label := CardRuntime.level_label(spec)
+	var x := 6.0
+	var top := 38.0 if field else 39.0
+	if not label.is_empty():
+		var size := 21.0 if field else 34.0
+		var box := Rect2(x if not field else 5.0, top, size, size)
+		var risk: bool = spec.get("level_style", "roman") == "risk"
+		var tone: Color = LEVEL_COLORS[clampi(int(spec.level), 1, 5) - 1] if risk else Color("e6c66a")
+		draw_rect(box, Color(0.04, 0.07, 0.09, 0.9))
+		draw_rect(box, tone, false, 2.0)
+		# Board tokens show the risk class by its initial (Z/T/H/W/A); full cards shrink the word until it fits.
+		if field and risk: label = label.left(1)
+		var font := Typography.font_for(label, get_theme_default_font())
+		var fit := int(size * 0.55)
+		while fit > 6 and font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fit).x > size - 6: fit -= 1
+		_text_fit(label, box.grow(-2), fit, tone, HORIZONTAL_ALIGNMENT_CENTER, true)
+		x += size + 4
+	var prefixes: Array = spec.get("prefixes", [])
+	if field or prefixes.is_empty(): return
+	var text := " · ".join(PackedStringArray(prefixes.map(func(p): return str(p))))
+	var font := Typography.font_for(text, get_theme_default_font())
+	var width := minf(font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x + 12, 246 - x)
+	var strip := Rect2(x, top + 6, width, 18)
+	draw_rect(strip, Color(0.04, 0.07, 0.09, 0.78))
+	_text_fit(text, strip.grow_individual(-6, 0, -6, 0), 12, Color("e8eef0"), HORIZONTAL_ALIGNMENT_LEFT, false, font)
 
 func _faction_emblem(rect: Rect2) -> void:
 	if FactionCatalog.info(spec).is_empty(): return
@@ -671,6 +746,10 @@ func _draw_field_card() -> void:
 	var fee := Rect2(8,4,23,29)
 	_text_fit(str(_operation_cost()), fee, 22, Color("e4c762") if can_act and not disabled else Color("b8b8aa"), HORIZONTAL_ALIGNMENT_CENTER)
 	_draw_title(Rect2(34,5,67,27),13,9)
+	_identity_marks(true)
+	if field_effects.any(func(e): return e.get("id") == "rampant"):
+		# 失控: a red frame around the whole token, drawn under the badges and stats.
+		draw_rect(Rect2(2,2,126,174), RAMPANT, false, 3)
 	if _is_unit(): _stats(Vector2(65,156),true)
 	_draw_effect_rail()
 	if disabled: draw_rect(Rect2(4,3,121,171),Color(0.13,0.15,0.12,0.17))

@@ -49,6 +49,9 @@ func play(events: Array, faces: Dictionary, previous: Dictionary, removed: Array
 	stage.quality = vfx_quality
 	stage.shake_target = get_parent()
 	var triggered: Dictionary = {}
+	# Custom card effects load in the background; until one is ready the built-in effects play.
+	for key in faces:
+		if faces[key] is CardFace: CardEffectCache.prefetch(faces[key].spec.get("media", {}), get_tree())
 	var received: Array = []
 	ghosts = removed
 	ghost_origins.clear()
@@ -88,7 +91,7 @@ func play(events: Array, faces: Dictionary, previous: Dictionary, removed: Array
 			var unit_class := str(source.spec.get("unit_class","")) if is_instance_valid(source) and source is CardFace else ""
 			if is_instance_valid(source) and is_instance_valid(target):
 				jobs.append({"kind":"attack","at":cursor,"sound":SoundPresets.default_for("attack",{"unit_class":unit_class}),"media":source.spec.get("media",{}),"cue":"attack","source":source,"target":target,"from":_visual_center(source),"to":_visual_center(target),"ranged":unit_class in ["artillery","fighter","bomber"],"vfx":vfx_quality > 0.0})
-				_vfx("attack",cursor,{"unit_class":unit_class},target,source)
+				_vfx("attack",cursor,{"unit_class":unit_class},target,source,source.spec.get("media",{}) if source is CardFace else {})
 			# Shells and bombs need a moment in the air before they land.
 			var flight := 0.22 if vfx_quality > 0.0 and unit_class in ["artillery","bomber"] else 0.12
 			impact = cursor + flight
@@ -98,21 +101,22 @@ func play(events: Array, faces: Dictionary, previous: Dictionary, removed: Array
 			var target := _node(key,faces)
 			if is_instance_valid(target):
 				var info := {"unit_class":str(target.spec.get("unit_class","")) if target is CardFace else "","amount":int(event.get("amount",0)),"hq":not target is CardFace}
+				var target_media: Dictionary = target.spec.get("media",{}) if target is CardFace else {}
 				var fallback: String = "heal" if kind=="heal" else SoundPresets.default_for("damage" if kind=="damage" else "death",info)
 				jobs.append({"kind":kind,"at":impact,"sound":fallback,"media":target.spec.get("media",{}) if target is CardFace else {},"cue":"death" if kind=="destroy" else kind,"target":target,"position":_visual_center(target),"amount":int(event.get("amount",0)),"applied":false})
 				match kind:
 					"damage":
-						if int(event.get("amount",0)) > 0: _vfx("hit",impact,info,target)
+						if int(event.get("amount",0)) > 0: _vfx("hit",impact,info,target,null,target_media)
 					"heal":
-						if int(event.get("amount",0)) > 0: _vfx("hq_fortify" if info.hq else "heal",impact,info,target)
-					_: _vfx("death",impact,info,target)
+						if int(event.get("amount",0)) > 0: _vfx("hq_fortify" if info.hq else "heal",impact,info,target,null,target_media)
+					_: _vfx("death",impact,info,target,null,target_media)
 		elif kind in ["deploy","generated_deploy","summon","move"]:
 			var unit := _node("u:%d" % int(event.get("uid",-999)),faces)
 			var arrival := "move" if kind=="move" else (SoundPresets.default_for("deploy",{"unit_class":str(unit.spec.get("unit_class",""))}) if is_instance_valid(unit) and unit is CardFace else "deploy")
 			if kind in ["generated_deploy","summon"]: arrival = "summon"
 			jobs.append({"kind":"sound","at":minf(cursor+0.18,2.0),"sound":arrival,"media":event.get("media",{}),"cue":"move" if kind=="move" else "play"})
 			if kind != "move":
-				if is_instance_valid(unit) and unit is CardFace: _vfx("deploy" if kind=="deploy" else "summon",minf(cursor+0.10,2.0),{"unit_class":str(unit.spec.get("unit_class","")),"friendly":int(event.owner)==local_player},unit)
+				if is_instance_valid(unit) and unit is CardFace: _vfx("deploy" if kind=="deploy" else "summon",minf(cursor+0.10,2.0),{"unit_class":str(unit.spec.get("unit_class","")),"friendly":int(event.owner)==local_player},unit,null,unit.spec.get("media",{}))
 		elif kind=="veteran":
 			var unit := _node("u:%d" % int(event.get("uid",-999)),faces)
 			if is_instance_valid(unit): _vfx("veteran",cursor,{},unit)
@@ -125,7 +129,7 @@ func play(events: Array, faces: Dictionary, previous: Dictionary, removed: Array
 			var unit := _node("u:%d" % source_uid,faces)
 			if source_uid >= 0 and is_instance_valid(unit) and not triggered.has(source_uid):
 				triggered[source_uid] = true
-				_vfx("trigger",cursor,{},unit)
+				_vfx("trigger",cursor,{},unit,null,unit.spec.get("media",{}) if unit is CardFace else {})
 		elif kind in ["counter_reveal","play","generated_play","turn_start"]:
 			if kind in ["play","generated_play"] and event.get("card_kind") == "unit": continue
 			var caption := str(event.get("name",""))
@@ -149,7 +153,7 @@ func play(events: Array, faces: Dictionary, previous: Dictionary, removed: Array
 				var friendly := int(event.owner)==local_player
 				var side_x: float = 16.0 if friendly else size.x-16.0-face.size.x
 				var center := Vector2(side_x,214.0+(size.y-900.0)*0.5)+face.size*0.5
-				_vfx_at("counter" if kind=="counter_reveal" else "play",cursor+0.06,{"friendly":friendly,"card_kind":str(event.get("card_kind",""))},center,Rect2(-face.size*0.5,face.size))
+				_vfx_at("counter" if kind=="counter_reveal" else "play",cursor+0.06,{"friendly":friendly,"card_kind":str(event.get("card_kind",""))},center,Rect2(-face.size*0.5,face.size),face.spec.get("media",{}))
 				reveal_jobs.append({"face":face,"friendly":int(event.owner)==local_player,"age":-cursor})
 				impact=cursor+0.16
 				cursor+=0.24
@@ -455,16 +459,20 @@ func _draw() -> void:
 			var width := font.get_string_size(label,HORIZONTAL_ALIGNMENT_LEFT,-1,fs).x
 			draw_string(font,p+Vector2(-width/2,fs*0.35),label,HORIZONTAL_ALIGNMENT_LEFT,-1,fs,Color(0.95,0.95,0.95,alpha))
 
-## Schedules the built-in effects for a moment on a card or headquarters.
-func _vfx(cue: String, at: float, info: Dictionary, target: Control, source: Control = null) -> void:
+## Battle moments a card can give its own effect (media.effects), by presentation cue.
+const EFFECT_SLOTS := {"play":"play","counter":"play","deploy":"deploy","summon":"deploy","attack":"attack","hit":"hit","heal":"heal","death":"death","trigger":"trigger"}
+
+## Schedules the effects for a moment on a card or headquarters: the card's own effect for that
+## moment when it has one (media.effects), otherwise the built-in ones.
+func _vfx(cue: String, at: float, info: Dictionary, target: Control, source: Control = null, media: Dictionary = {}) -> void:
 	if vfx_quality <= 0.0 or not is_instance_valid(target): return
-	var job := {"kind":"vfx","at":at,"cue":cue,"info":info,"to":_visual_center(target),"rect":_body_rect(target),"fired":false}
+	var job := {"kind":"vfx","at":at,"cue":cue,"info":info,"to":_visual_center(target),"rect":_body_rect(target),"fired":false,"media":media}
 	if is_instance_valid(source): job["from"] = _visual_center(source)
 	jobs.append(job)
 
-func _vfx_at(cue: String, at: float, info: Dictionary, point: Vector2, rect: Rect2) -> void:
+func _vfx_at(cue: String, at: float, info: Dictionary, point: Vector2, rect: Rect2, media: Dictionary = {}) -> void:
 	if vfx_quality <= 0.0: return
-	jobs.append({"kind":"vfx","at":at,"cue":cue,"info":info,"to":point,"rect":rect,"fired":false})
+	jobs.append({"kind":"vfx","at":at,"cue":cue,"info":info,"to":point,"rect":rect,"fired":false,"media":media})
 
 func _fire_vfx(job: Dictionary, delay := 0.0) -> void:
 	var preset := str(job.get("sound_preset",""))
@@ -472,8 +480,21 @@ func _fire_vfx(job: Dictionary, delay := 0.0) -> void:
 		if delay > 0.0: get_tree().create_timer(delay).timeout.connect(func(): Audio.card_cue(self,"status",{},preset))
 		else: Audio.card_cue(self,"status",{},preset)
 	var ctx := {"to":job.to,"from":job.get("from",job.to),"rect":job.rect,"board":size*0.5,"delay":delay}
+	var custom := card_effect(str(job.cue), job.get("media",{}))
+	if not custom.is_empty():
+		stage.play(custom,ctx)
+		return
 	for id in VfxLibrary.ids_for(job.cue,job.info):
 		stage.play(VfxLibrary.get_recipe(id),ctx)
+
+## The card's own recipe for a cue, or {} to use the built-in effects (none set, invalid, or still loading).
+func card_effect(cue: String, media: Variant) -> Dictionary:
+	if not media is Dictionary or not media.get("effects") is Dictionary: return {}
+	var value := str(media.effects.get(EFFECT_SLOTS.get(cue,""),""))
+	if value.is_empty(): return {}
+	var recipe := CardEffectCache.recipe_for(value)
+	if recipe.is_empty() and is_inside_tree(): CardEffectCache.prefetch(media, get_tree())
+	return recipe
 
 ## The card body (or headquarters plate) as a rectangle centred on its visual centre.
 func _body_rect(node: Control) -> Rect2:

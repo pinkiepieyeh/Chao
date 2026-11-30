@@ -241,13 +241,17 @@ static func branch_children(e: Dictionary) -> Array:
 		var children: Array = []
 		for tier in e.get("tiers", []): children.append_array(tier.get("effects", []))
 		return children
+	if e.get("op") == "modify_player_counter":
+		var branches: Array = []
+		for branch in e.get("at_zero", []): branches.append_array(branch.get("effects", []))
+		return branches
 	return e.get("effects", [])
 
 static func walk_effects(effects: Array) -> Array:
 	var result: Array = []
 	for e in effects:
 		result.append(e)
-		if e.op in ["if_drawn","if_killed","if_destroyed","schedule"]: result.append_array(walk_effects(branch_children(e)))
+		if e.op in ["if_drawn","if_killed","if_destroyed","schedule"] or e.op == "modify_player_counter" and e.has("at_zero"): result.append_array(walk_effects(branch_children(e)))
 		if e.op == "choose_effect":
 			for option in e.options: result.append_array(walk_effects(option.effects))
 	return result
@@ -257,7 +261,9 @@ static func _scoped_effects(effects: Array, trigger: String) -> Array:
 	var result: Array = []
 	for effect in effects:
 		result.append({"effect":effect,"trigger":trigger})
-		if effect.op in ["if_drawn","if_killed","if_destroyed","schedule"]:
+		if effect.op == "modify_player_counter" and effect.has("at_zero"):
+			result.append_array(_scoped_effects(branch_children(effect),trigger))
+		elif effect.op in ["if_drawn","if_killed","if_destroyed","schedule"]:
 			result.append_array(_scoped_effects(branch_children(effect),effect.trigger if effect.op=="schedule" else trigger))
 		elif effect.op == "choose_effect":
 			for option in effect.options: result.append_array(_scoped_effects(option.effects,trigger))
@@ -470,6 +476,9 @@ static func compile_card(definition: Dictionary, keyword_definitions: Array) -> 
 		var uses_chosen := false
 		var used_tokens := {}
 		if body.has("veteran"): used_tokens[body.veteran.token_id]=true
+		var body_error := _identity_error(body, token_ids)
+		if not body_error.is_empty(): return _failure(body_error)
+		if body.get("rampage",{}).has("reward_token"): used_tokens[body.rampage.reward_token]=true
 		var count := 0
 		for ability in body.get("abilities", []):
 			if _premise_unit_queries(ability.get("premise",{})).any(func(q): return q.target == "chosen"): uses_chosen = true
@@ -512,6 +521,14 @@ static func compile_card(definition: Dictionary, keyword_definitions: Array) -> 
 				if effect.op == "modify_operation_cost" and effect.get("cost_delta",1) == 0:
 					return _failure("行动费用修改不能为零")
 				if effect.op == "modify_kredit_slots" and effect.amount == 0: return _failure("资源槽变化不能为零")
+				var counter_error := _player_counter_error(effect)
+				if not counter_error.is_empty(): return _failure(counter_error)
+				if effect.op == "breach":
+					if effect.has("token_id") == effect.has("pool"): return _failure("收容失效需要且只能填写 token_id 或 pool 之一")
+					if effect.has("token_id"):
+						if not token_ids.has(effect.token_id) or token_ids[effect.token_id].get("kind","unit") != "unit": return _failure("收容失效须引用已定义的衍生单位")
+						used_tokens[effect.token_id] = true
+				if effect.op == "modify_hand_cost" and effect.has("min_cost") and int(effect.get("cost_delta",0)) >= 0: return _failure("最低费用只用于减费")
 				if effect.op == "fight" and effect.get("source","self") == "self" and (body.get("kind","unit") != "unit" or ability.trigger in ["on_death","on_reveal"]): return _failure("战斗效果需要仍在场的来源单位")
 				var summoned_error := _summoned_error(effect, ability)
 				if not summoned_error.is_empty(): return _failure(summoned_error)
@@ -573,13 +590,44 @@ static func compile_card(definition: Dictionary, keyword_definitions: Array) -> 
 		return _failure("展开程序超过 32 KiB")
 	return {"ok": true, "error": "", "definition": expanded, "source": source, "display_keywords": registry.keys().filter(func(key):return bindings.has(key)).map(func(key):return {"id":registry[key].id,"version":registry[key].version,"name":registry[key].name,"description":registry[key].description}), "definition_hash": definition_hash, "compiled_program_hash": sha(program), "keyword_bindings": ordered, "compiler_version": "card-compiler-1"}
 
+## 0.18.0: a player counter change is never zero, and its at_zero branches cannot nest another at_zero.
+static func _player_counter_error(effect: Dictionary) -> String:
+	if effect.op != "modify_player_counter": return ""
+	if int(effect.amount) == 0: return "计数器变化不能为零"
+	for branch in effect.get("at_zero", []):
+		if branch.has("premise") and (not _premise_names_valid(branch.premise) or _premise_nodes(branch.premise) > 24): return "归零分支的条件无效"
+		for inner in walk_effects(branch.effects):
+			if inner.op == "modify_player_counter" and inner.has("at_zero"): return "归零分支里不能再写归零效果"
+	return ""
+
+## 0.18.0: level style needs a level; rampage is for units and names a defined token.
+static func _identity_error(body: Dictionary, token_ids: Dictionary) -> String:
+	if body.has("level_style") and not body.has("level"): return "等级样式需要填写等级"
+	if not body.has("rampage"): return ""
+	var rampage: Dictionary = body.rampage
+	if body.get("kind","unit") != "unit": return "失控行为只用于单位"
+	if (rampage.get("action","attack") == "strike_supports") != rampage.has("amount"): return "只有“伤害双方后援线”需要并且必须填写伤害数值"
+	if rampage.has("reward_token") and not token_ids.has(rampage.reward_token): return "失控奖励须引用已定义的衍生卡"
+	return ""
+
 ## Effects that act on "the unit just summoned" need a summon earlier in the same ability.
 static func _summoned_error(effect: Dictionary, ability: Dictionary) -> String:
 	if not "summoned" in [effect.get("target"), effect.get("source")]: return ""
-	for other in ability.effects:
-		if other == effect: break
-		if other.get("op") == "summon": return ""
+	var found := _summon_before(ability.effects, effect)
+	if found == 1 or found < 0 and ability.effects.any(func(other): return other.get("op") in ["summon","breach"]): return ""
 	return "“刚召唤的单位”需要同一能力中先召唤"
+
+## 1: the effect follows a summon (or breach) in its own list or an enclosing one; 0: it does not; -1: not in these lists.
+static func _summon_before(effects: Array, effect: Dictionary) -> int:
+	var seen := false
+	for other in effects:
+		if other == effect: return 1 if seen else 0
+		if other.get("op") in ["summon","breach"]: seen = true
+		if other.get("op") == "modify_player_counter":
+			for branch in other.get("at_zero",[]):
+				var found := _summon_before(branch.effects, effect)
+				if found >= 0: return 1 if found == 1 or seen else 0
+	return -1
 
 ## A counter's triggers as a list: counter_trigger is one trigger or several (#137).
 static func counter_triggers(body: Dictionary) -> Array:
@@ -716,9 +764,10 @@ static func _numeric_text(value: Variant, signed_value := false) -> String:
 		if value.has("max_unit_stat"): return ("+" if signed_value else "等同于") + max_unit_stat_text(value) + ("" if signed_value else "的")
 		if value.has("count_units"): return ("+" if signed_value else "等同于") + count_text(value.count_units) + ("（结算时计数）" if signed_value else "的")
 		if _is_unit_query(value): return ("+" if signed_value else "等同于") + _unit_value_text(value) + ("" if signed_value else "的")
+		if value.has("player_counter"): return ("+" if signed_value else "等同于") + player_counter_text(value) + ("" if signed_value else "的")
 		if value.has("equipment_faction"): return "每件指定阵营装备×%d" % value.scale
 		if value.has("equipment"): return "每件【%s】装备×%d" % [value.equipment,value.scale]
-		var names := {"destroyed_attack_total":"本组消灭单位的攻击力合计","destroyed_health_total":"本组消灭单位的防御力合计","friendly_kredit_slots":"己方资源槽数","enemy_kredit_slots":"敌方资源槽数","friendly_draws_this_game":"本局己方抽牌数","enemy_draws_this_game":"本局敌方抽牌数","friendly_units_played_this_game":"本局己方打出的单位数","enemy_units_played_this_game":"本局敌方打出的单位数","hand_shortfall":"己方手牌比敌方少的张数","enemy_deaths_this_turn":"本回合敌方单位阵亡数","friendly_deaths_this_turn":"本回合友方单位阵亡数","event_damage":"本次受到的伤害","friendly_turn_number":"己方回合序号","enemy_turn_number":"敌方回合序号","source_base_health":"本卡初始防御力", "enemy_unit_count":"敌方在场单位数", "friendly_unit_count":"己方在场单位数", "other_friendly_unit_count":"其他友方在场单位数"}
+		var names := {"destroyed_attack_total":"本组消灭单位的攻击力合计","destroyed_health_total":"本组消灭单位的防御力合计","friendly_kredit_slots":"己方资源槽数","enemy_kredit_slots":"敌方资源槽数","friendly_draws_this_game":"本局己方抽牌数","enemy_draws_this_game":"本局敌方抽牌数","friendly_units_played_this_game":"本局己方打出的单位数","enemy_units_played_this_game":"本局敌方打出的单位数","hand_shortfall":"己方手牌比敌方少的张数","enemy_deaths_this_turn":"本回合敌方单位阵亡数","friendly_deaths_this_turn":"本回合友方单位阵亡数","event_damage":"本次受到的伤害","friendly_turn_number":"己方回合序号","enemy_turn_number":"敌方回合序号","source_base_health":"本卡初始防御力", "healed_units":"本组实际恢复防御的单位数", "enemy_unit_count":"敌方在场单位数", "friendly_unit_count":"己方在场单位数", "other_friendly_unit_count":"其他友方在场单位数"}
 		var text: String = names.get(value.get("stat", ""), "未知数值")
 		return "+" + text + "（结算时计数）" if signed_value else "等同于" + text + "的"
 	return "%+d" % int(value) if signed_value else str(value)
@@ -744,7 +793,7 @@ static func rules_text(card: Dictionary) -> String:
 	if definition.has("cost_reduction"):
 		if definition.cost_reduction.has("per_draw"): lines.append("在手牌中每抽一张牌，本卡费用减少%d（最低0）" % int(definition.cost_reduction.amount))
 		else: lines.append("本卡费用减少%s×%d（最低0，出牌前计算）" % [count_text(definition.cost_reduction.per_unit),int(definition.cost_reduction.amount)])
-	var triggers := {"own_counter_returned":"己方伏置的反制未触发、返回手牌时","own_kredit_slot_gained":"己方因效果获得资源槽后","enemy_kredit_slot_gained":"敌方因效果获得资源槽后","own_counter_triggered":"己方反制结算后","any_counter_triggered":"任意一方反制结算后","unit_attack_changed":"单位攻击力变化时","on_activate":"主动","own_card_played":"己方打出卡牌后","enemy_card_played":"敌方打出卡牌后","on_keyword_lost":"失去词条时","on_kill":"消灭敌方单位后","after_attacked":"受到攻击后","own_unit_moved":"友方单位移动到前线后","enemy_unit_moved":"敌方单位移动到前线后","when_condition":"满足条件时","own_unit_attacked":"友方单位攻击后","enemy_unit_attacked":"敌方单位攻击后","own_unit_retreated":"友方单位撤退后","enemy_unit_retreated":"敌方单位撤退后","own_unit_returned":"友方单位回手后","enemy_unit_returned":"敌方单位回手后","on_leave":"离场时","on_veteran":"升为老兵时","own_unit_became_veteran":"友方单位升为老兵时","enemy_unit_became_veteran":"敌方单位升为老兵时","on_attack":"主动攻击时","own_unit_entered":"友方单位入场时","enemy_unit_entered":"敌方单位入场时","own_unit_attacked_hq":"友方单位攻击敌方总部后","enemy_unit_attacked_hq":"敌方单位攻击己方总部后","next_own_unit_deployed":"下一次己方部署单位后","after_attack":"主动攻击完成后","after_move":"移动完成后","after_action":"主动行动完成后","own_unit_died":"友方单位阵亡时","enemy_unit_died":"敌方单位阵亡时","on_stack_gained":"获得层数后","own_unit_deployed":"己方部署其他单位后","enemy_unit_deployed":"敌方部署单位后","own_order_played":"己方指令结算后","enemy_order_played":"敌方指令结算后","on_attacked":"受到主动攻击时","on_damaged":"受到伤害后","next_own_turn_start":"己方下回合开始","next_opponent_turn_start":"敌方下回合开始","next_own_order_played":"下一张己方指令结算后","while_active":"在场期间","opponent_turn_start":"对方回合开始","opponent_turn_end":"对方回合结束","on_summon":"被召唤时", "on_reveal": "触发时", "on_play": "部署时" if definition.get("kind","unit") == "unit" else "生效时" if definition.get("kind") == "field" else "使用时", "own_turn_start": "己方回合开始", "own_turn_end": "己方回合结束", "on_death": "阵亡"}
+	var triggers := {"own_accident_resolved":"己方记录事故成果时","own_counter_returned":"己方伏置的反制未触发、返回手牌时","own_kredit_slot_gained":"己方因效果获得资源槽后","enemy_kredit_slot_gained":"敌方因效果获得资源槽后","own_counter_triggered":"己方反制结算后","any_counter_triggered":"任意一方反制结算后","unit_attack_changed":"单位攻击力变化时","on_activate":"主动","own_card_played":"己方打出卡牌后","enemy_card_played":"敌方打出卡牌后","on_keyword_lost":"失去词条时","on_kill":"消灭敌方单位后","after_attacked":"受到攻击后","own_unit_moved":"友方单位移动到前线后","enemy_unit_moved":"敌方单位移动到前线后","when_condition":"满足条件时","own_unit_attacked":"友方单位攻击后","enemy_unit_attacked":"敌方单位攻击后","own_unit_retreated":"友方单位撤退后","enemy_unit_retreated":"敌方单位撤退后","own_unit_returned":"友方单位回手后","enemy_unit_returned":"敌方单位回手后","on_leave":"离场时","on_veteran":"升为老兵时","own_unit_became_veteran":"友方单位升为老兵时","enemy_unit_became_veteran":"敌方单位升为老兵时","on_attack":"主动攻击时","own_unit_entered":"友方单位入场时","enemy_unit_entered":"敌方单位入场时","own_unit_attacked_hq":"友方单位攻击敌方总部后","enemy_unit_attacked_hq":"敌方单位攻击己方总部后","next_own_unit_deployed":"下一次己方部署单位后","after_attack":"主动攻击完成后","after_move":"移动完成后","after_action":"主动行动完成后","own_unit_died":"友方单位阵亡时","enemy_unit_died":"敌方单位阵亡时","on_stack_gained":"获得层数后","own_unit_deployed":"己方部署其他单位后","enemy_unit_deployed":"敌方部署单位后","own_order_played":"己方指令结算后","enemy_order_played":"敌方指令结算后","on_attacked":"受到主动攻击时","on_damaged":"受到伤害后","next_own_turn_start":"己方下回合开始","next_opponent_turn_start":"敌方下回合开始","next_own_order_played":"下一张己方指令结算后","while_active":"在场期间","opponent_turn_start":"对方回合开始","opponent_turn_end":"对方回合结束","on_summon":"被召唤时", "on_reveal": "触发时", "on_play": "部署时" if definition.get("kind","unit") == "unit" else "生效时" if definition.get("kind") == "field" else "使用时", "own_turn_start": "己方回合开始", "own_turn_end": "己方回合结束", "on_death": "阵亡"}
 	if definition.has("damage_bonuses"): lines.append("效果伤害："+_bonus_text(definition.damage_bonuses)+"。")
 	var targets := {"summoned":"刚召唤的单位","all_other_friendly_units":"其他友方单位","self_and_trigger":"自身与触发单位","trigger_and_adjacent":"触发单位及其相邻单位","adjacent_to_trigger":"触发单位相邻单位","random_enemy_target":"随机敌方目标","random_friendly_target":"随机友方目标","all_units":"双方所有单位","creator":"生成本卡的单位","attack_target":"攻击目标","effect_target":"受影响单位","chosen_and_adjacent":"所选单位及其左右相邻单位","adjacent_to_self":"自身左右相邻单位","adjacent_to_chosen":"所选单位左右相邻单位","trigger_unit": "触发单位", "self": "自身", "chosen": "所选单位", "own_hq": "己方总部", "enemy_hq": "敌方总部", "all_friendly_units": "所有友方单位", "all_enemy_units": "所有敌方单位", "random_friendly_unit": "随机友方单位", "random_enemy_unit": "随机敌方单位"}
 	if definition.get("play_target") is Dictionary:
@@ -759,6 +808,7 @@ static func rules_text(card: Dictionary) -> String:
 		lines.append("伏置：%s触发一次，触发时扣费；下次己方回合开始未触发则返回手牌。" % counter_when)
 	for keyword in definition.get("keywords", []):
 		lines.append(keyword_name(keyword.id))
+	if definition.has("rampage"): lines.append(rampage_text(definition))
 	for ability in definition.get("abilities", []):
 		var effects := PackedStringArray()
 		for effect in ability.effects:
@@ -794,7 +844,16 @@ static func rules_text(card: Dictionary) -> String:
 					var token_name: String=effect.token_id
 					for token in definition.tokens:
 						if token.token_id==effect.token_id: token_name=token.name
-					effects.append("将%s进化为【%s】%s"%[target,token_name,"（继承永久强化）" if effect.inherit=="permanent" else ""])
+					effects.append("将%s进化为【%s】%s%s"%[target,token_name,"（继承永久强化）" if effect.inherit=="permanent" else "","（保留已受伤害和本回合行动）" if effect.get("keep_state",false) else ""])
+				"modify_player_counter":
+					var text := "%s「%s」计数器%+d" % ["己方" if effect.player=="owner" else "敌方", effect.counter, int(effect.amount)] + ("（初始%d）" % int(effect.initial) if effect.has("initial") else "")
+					if effect.has("at_zero"):
+						var branches := PackedStringArray()
+						for branch in effect.at_zero: branches.append(("若"+premise_text(branch.premise)+"，" if branch.has("premise") else "")+choice_text({"effects":branch.effects},definition,ability))
+						text += "；因此归零时：" + "；否则".join(branches)
+					effects.append(text)
+				"set_player_counter": effects.append("%s「%s」计数器设为%d" % ["己方" if effect.player=="owner" else "敌方", effect.counter, int(effect.amount)])
+				"breach": effects.append(breach_text(effect, definition))
 				"prepare_counter": effects.append("使敌方下一张指令无效"+("（自身在场期间）" if effect.duration=="battle" else "（本回合）" if effect.duration=="end_of_turn" else ""))
 				"if_drawn": effects.append("若本组抽到的牌%s为%s数费用，%s" % ["全部" if effect.match=="all" else "至少一张","偶" if effect.parity=="even" else "奇",choice_text({"effects":effect.effects},definition,ability)])
 				"choose_effect":
@@ -966,16 +1025,16 @@ static func premise_text(p: Dictionary) -> String:
 	if p.test=="deck_top": return ("己方" if p.player=="owner" else "敌方")+"牌库顶费用为"+("偶数" if p.parity=="even" else "奇数")
 	if p.test in ["unit_keyword","unit_state"]:
 		var who: String = {"self":"自身","chosen":"所选单位","trigger_unit":"触发单位","attack_target":"攻击目标"}[p.target]
-		if p.test == "unit_state": return who + {"is_liberated":"已解放","is_veteran":"是老兵","in_front":"位于前线","in_support":"位于支援阵线","has_attacked":"本次在场期间已主动攻击"}[p.state]
+		if p.test == "unit_state": return who + {"is_liberated":"已解放","is_veteran":"是老兵","in_front":"位于前线","in_support":"位于支援阵线","has_attacked":"本次在场期间已主动攻击","is_rampant":"处于失控状态"}[p.state]
 		return who + {"printed":"卡面原生具有","current":"当前具有","consumed":"本次在场期间已消耗过"}[p.state] + keyword_name(p.keyword_id)
 	if p.test == "not": return "不满足（" + premise_text(p.item) + "）"
 	if p.test in ["all", "any"]:
 		var pieces := PackedStringArray()
 		for item in p.items: pieces.append("（" + premise_text(item) + "）")
 		return ("且" if p.test == "all" else "或").join(pieces)
-	var names := {"destroyed_attack_total":"本组消灭单位的攻击力合计","destroyed_health_total":"本组消灭单位的防御力合计","friendly_kredit_slots":"己方资源槽数","enemy_kredit_slots":"敌方资源槽数","friendly_draws_this_game":"本局己方抽牌数","enemy_draws_this_game":"本局敌方抽牌数","friendly_units_played_this_game":"本局己方打出的单位数","enemy_units_played_this_game":"本局敌方打出的单位数","hand_shortfall":"己方手牌比敌方少的张数","enemy_deaths_this_turn":"本回合敌方单位阵亡数","friendly_deaths_this_turn":"本回合友方单位阵亡数","event_damage":"本次受到的伤害","friendly_turn_number":"己方回合序号","enemy_turn_number":"敌方回合序号","source_destroyed_count":"本卡本次消灭的单位数","enemy_unit_count":"敌方在场单位数","friendly_unit_count":"己方在场单位数","other_friendly_unit_count":"其他友方在场单位数","enemy_front_count":"敌方前线单位数","friendly_front_count":"己方前线单位数","enemy_support_count":"敌方后援线单位数","friendly_support_count":"己方后援线单位数","enemy_hand_count":"敌方手牌数","friendly_hand_count":"己方手牌数","enemy_deck_count":"敌方牌组张数","friendly_deck_count":"己方牌组张数","enemy_hq_health":"敌方总部防御力","friendly_hq_health":"己方总部防御力","enemy_kredits":"敌方剩余资源","friendly_kredits":"己方剩余资源","source_attack":"自身当前攻击力","source_health":"自身当前防御力","source_base_health":"本卡初始防御力"}
-	var left: String = max_unit_stat_text(p.left) if p.left is Dictionary and p.left.has("max_unit_stat") else _unit_value_text(p.left) if _is_unit_query(p.left) else count_text(p.left.count_units) if p.left is Dictionary and p.left.has("count_units") else names.get(p.left.stat, p.left.stat) if p.left is Dictionary else str(p.left)
-	var right: String = max_unit_stat_text(p.right) if p.right is Dictionary and p.right.has("max_unit_stat") else _unit_value_text(p.right) if _is_unit_query(p.right) else count_text(p.right.count_units) if p.right is Dictionary and p.right.has("count_units") else names.get(p.right.stat, p.right.stat) if p.right is Dictionary else str(p.right)
+	var names := {"destroyed_attack_total":"本组消灭单位的攻击力合计","destroyed_health_total":"本组消灭单位的防御力合计","friendly_kredit_slots":"己方资源槽数","enemy_kredit_slots":"敌方资源槽数","friendly_draws_this_game":"本局己方抽牌数","enemy_draws_this_game":"本局敌方抽牌数","friendly_units_played_this_game":"本局己方打出的单位数","enemy_units_played_this_game":"本局敌方打出的单位数","hand_shortfall":"己方手牌比敌方少的张数","enemy_deaths_this_turn":"本回合敌方单位阵亡数","friendly_deaths_this_turn":"本回合友方单位阵亡数","event_damage":"本次受到的伤害","friendly_turn_number":"己方回合序号","enemy_turn_number":"敌方回合序号","source_destroyed_count":"本卡本次消灭的单位数","enemy_unit_count":"敌方在场单位数","friendly_unit_count":"己方在场单位数","other_friendly_unit_count":"其他友方在场单位数","enemy_front_count":"敌方前线单位数","friendly_front_count":"己方前线单位数","enemy_support_count":"敌方后援线单位数","friendly_support_count":"己方后援线单位数","enemy_hand_count":"敌方手牌数","friendly_hand_count":"己方手牌数","enemy_deck_count":"敌方牌组张数","friendly_deck_count":"己方牌组张数","enemy_hq_health":"敌方总部防御力","friendly_hq_health":"己方总部防御力","enemy_kredits":"敌方剩余资源","friendly_kredits":"己方剩余资源","source_attack":"自身当前攻击力","source_health":"自身当前防御力","source_base_health":"本卡初始防御力","healed_units":"本组实际恢复防御的单位数"}
+	var left: String = player_counter_text(p.left) if p.left is Dictionary and p.left.has("player_counter") else max_unit_stat_text(p.left) if p.left is Dictionary and p.left.has("max_unit_stat") else _unit_value_text(p.left) if _is_unit_query(p.left) else count_text(p.left.count_units) if p.left is Dictionary and p.left.has("count_units") else names.get(p.left.stat, p.left.stat) if p.left is Dictionary else str(p.left)
+	var right: String = player_counter_text(p.right) if p.right is Dictionary and p.right.has("player_counter") else max_unit_stat_text(p.right) if p.right is Dictionary and p.right.has("max_unit_stat") else _unit_value_text(p.right) if _is_unit_query(p.right) else count_text(p.right.count_units) if p.right is Dictionary and p.right.has("count_units") else names.get(p.right.stat, p.right.stat) if p.right is Dictionary else str(p.right)
 	return left + {"gt":"大于","gte":"不少于","eq":"等于","ne":"不等于","lte":"不多于","lt":"小于"}[p.cmp] + right + ("%+d" % int(p.right_offset) if p.has("right_offset") and p.right_offset!=0 else "")
 
 ## Live reads of one unit: stack counters, stats and printed keyword parameters.
@@ -989,7 +1048,7 @@ static func _unit_value_text(v: Dictionary) -> String:
 	var q: Dictionary = _unit_query(v)
 	var who: String = {"self":"自身","chosen":"所选单位","trigger_unit":"触发单位","creator":"生成本卡的单位","attack_target":"攻击目标","effect_target":"受影响单位"}[q.target]
 	if v.has("keyword_param"): return "%s「%s」的%s值" % [who, {"standard.charge":"充能","standard.heavy_armor":"重甲"}.get(q.keyword_id, keyword_name(q.keyword_id)), q.param]
-	return who+(("的重甲层数" if q.stack=="heavy_armor" else "的"+q.stack+"层数") if v.has("stack_count") else {"attack":"当前攻击力","health":"当前防御力","base_attack":"初始攻击力","base_health":"初始防御力","operation_cost":"行动费用","cost":"打出费用","max_health":"防御上限"}[q.stat])
+	return who+(("的重甲层数" if q.stack=="heavy_armor" else "的"+q.stack+"层数") if v.has("stack_count") else {"attack":"当前攻击力","health":"当前防御力","base_attack":"初始攻击力","base_health":"初始防御力","operation_cost":"行动费用","cost":"打出费用","max_health":"防御上限","level":"等级"}[q.stat])
 
 static func _bonus_text(bonuses: Array) -> String:
 	var parts:=PackedStringArray()
@@ -1091,7 +1150,7 @@ static func _extended_error(a: Dictionary, body: Dictionary = {}) -> String:
 		if a.trigger == "while_active": return "持续光环不能重复结算"
 		if a.repeat is Dictionary and not _count_names_valid(a.repeat.count_units): return "单位名称筛选不能含首尾空格或控制字符"
 	if body.get("kind") == "hq":
-		if not a.trigger in ["while_active","own_turn_start","own_turn_end","opponent_turn_start","opponent_turn_end","own_unit_deployed","enemy_unit_deployed","own_order_played","enemy_order_played","own_card_played","enemy_card_played","own_counter_triggered","own_counter_returned","own_kredit_slot_gained","enemy_kredit_slot_gained","own_unit_died","enemy_unit_died","on_attack","own_unit_entered","enemy_unit_entered","own_unit_attacked_hq","enemy_unit_attacked_hq","own_unit_became_veteran","enemy_unit_became_veteran","on_veteran","own_unit_attacked","enemy_unit_attacked","own_unit_retreated","enemy_unit_retreated","own_unit_returned","enemy_unit_returned","on_leave"]: return "总部时机无效"
+		if not a.trigger in ["while_active","own_turn_start","own_turn_end","opponent_turn_start","opponent_turn_end","own_unit_deployed","enemy_unit_deployed","own_order_played","enemy_order_played","own_card_played","enemy_card_played","own_counter_triggered","own_counter_returned","own_kredit_slot_gained","own_accident_resolved","enemy_kredit_slot_gained","own_unit_died","enemy_unit_died","on_attack","own_unit_entered","enemy_unit_entered","own_unit_attacked_hq","enemy_unit_attacked_hq","own_unit_became_veteran","enemy_unit_became_veteran","on_veteran","own_unit_attacked","enemy_unit_attacked","own_unit_retreated","enemy_unit_retreated","own_unit_returned","enemy_unit_returned","on_leave"]: return "总部时机无效"
 		if a.has("target") and a.target.get("timing","deploy") != "trigger": return "总部在触发时选择目标"
 	var choices: Array = a.effects.filter(func(e): return e.op == "choose_effect")
 	if not choices.is_empty():
@@ -1169,7 +1228,7 @@ static func _extended_error(a: Dictionary, body: Dictionary = {}) -> String:
 		if q.target == "chosen" and (a.trigger != "on_play" or a.has("target") or (not body.is_empty() and (body.get("play_target") == null or body.play_target.get("include_hq",false)))): return "所选单位状态前提需要登场共用 play_target，且不包含总部"
 		if q.target == "self" and (a.trigger in ["on_death","on_reveal"] or (not body.is_empty() and body.get("kind","unit") != "unit")): return "自身状态前提需要仍在场的来源单位"
 		if q.target == "trigger_unit" and (not a.trigger in ["on_reveal","own_unit_deployed","next_own_unit_deployed","enemy_unit_deployed","after_attacked","own_unit_moved","enemy_unit_moved","on_kill","on_attacked","on_damaged","on_stack_gained","after_attack","after_move","after_action","on_attack","own_unit_entered","enemy_unit_entered","own_unit_attacked_hq","enemy_unit_attacked_hq","own_unit_became_veteran","enemy_unit_became_veteran","on_veteran","own_unit_attacked","enemy_unit_attacked","own_unit_retreated","enemy_unit_retreated","own_unit_returned","enemy_unit_returned","on_leave","unit_attack_changed"] or (a.trigger == "on_reveal" and "enemy_order_played" in counter_triggers(body))): return "此事件没有可查询的触发单位"
-	var events := ["on_keyword_lost","own_unit_deployed","enemy_unit_deployed","own_order_played","enemy_order_played","own_card_played","enemy_card_played","after_attacked","own_unit_moved","enemy_unit_moved","on_kill","on_attacked","on_damaged","on_stack_gained","after_attack","after_move","after_action","own_unit_died","enemy_unit_died","on_attack","own_unit_entered","enemy_unit_entered","own_unit_attacked_hq","enemy_unit_attacked_hq","own_unit_became_veteran","enemy_unit_became_veteran","on_veteran","own_unit_attacked","enemy_unit_attacked","own_unit_retreated","enemy_unit_retreated","own_unit_returned","enemy_unit_returned","on_leave","own_counter_triggered","any_counter_triggered","unit_attack_changed","own_counter_returned","own_kredit_slot_gained","enemy_kredit_slot_gained"]
+	var events := ["on_keyword_lost","own_unit_deployed","enemy_unit_deployed","own_order_played","enemy_order_played","own_card_played","enemy_card_played","after_attacked","own_unit_moved","enemy_unit_moved","on_kill","on_attacked","on_damaged","on_stack_gained","after_attack","after_move","after_action","own_unit_died","enemy_unit_died","on_attack","own_unit_entered","enemy_unit_entered","own_unit_attacked_hq","enemy_unit_attacked_hq","own_unit_became_veteran","enemy_unit_became_veteran","on_veteran","own_unit_attacked","enemy_unit_attacked","own_unit_retreated","enemy_unit_retreated","own_unit_returned","enemy_unit_returned","on_leave","own_counter_triggered","any_counter_triggered","unit_attack_changed","own_counter_returned","own_kredit_slot_gained","own_accident_resolved","enemy_kredit_slot_gained"]
 	if a.has("damage_step") and a.trigger != "on_damaged": return "累计损伤阈值仅用于受伤后"
 	if a.has("event_filter") and a.trigger != "unit_attack_changed": return "事件过滤条件仅用于攻击力变化时"
 	if a.has("limit") and a.trigger!="on_activate" and not a.trigger in events: return "次数限制仅用于事件监听"
@@ -1289,6 +1348,7 @@ static func _transfer_text(e: Dictionary) -> String:
 	var filters:=PackedStringArray()
 	if f.has("card_name"): filters.append("【%s】" % f.card_name)
 	if f.has("faction_id"): filters.append("指定阵营")
+	if f.has("prefix"): filters.append(prefix_text(f.prefix))
 	if f.has("sin") or f.has("sins") or f.has("exclude_sins"): filters.append(_sin_filter_text(f))
 	if f.has("unit_class"): filters.append(unit_class_text([f.unit_class]))
 	elif f.has("kind"): filters.append({"unit":"单位","order":"指令","counter":"反制","field":"场地"}.get(f.kind,f.kind))
@@ -1372,6 +1432,7 @@ static func value_name(value: Variant) -> String:
 
 static func draw_filter_text(filter: Dictionary) -> String:
 	var parts := PackedStringArray()
+	if filter.has("prefix"): parts.append(prefix_text(filter.prefix))
 	if filter.has("faction_id"): parts.append("指定阵营的")
 	if filter.has("sins"): parts.append("、".join(PackedStringArray(filter.sins.map(func(s): return SinCatalog.label(s) if s != null else "无罪孽"))) + "罪孽的")
 	if filter.has("min_cost") and filter.has("max_cost"): parts.append("费用%d至%d的" % [filter.min_cost, filter.max_cost])
@@ -1404,20 +1465,21 @@ static func _printed_keyword_error(card: Dictionary) -> String:
 ## Hand-card filter of modify_hand_cost / modify_play_cost: name, class or kind, faction and keywords.
 static func hand_filter_text(filter: Dictionary, noun: String = "") -> String:
 	var name := "名称含【%s】的" % filter.name_contains if filter.has("name_contains") else "【%s】" % filter.card_name if filter.has("card_name") else ""
+	if filter.has("prefix"): name = prefix_text(filter.prefix) + name
 	var kind: String = unit_class_text([filter.unit_class]) if filter.has("unit_class") else {"unit":"单位","order":"指令","counter":"反制","field":"场地"}.get(filter.get("kind",""), noun)
 	return name + kind + ("（指定阵营）" if filter.has("faction_id") else "") + ("（有%s的）" % keyword_name(filter.keyword_id) if filter.has("keyword_id") else "") + ("（没有%s的）" % keyword_name(filter.without_keyword) if filter.has("without_keyword") else "")
 
 static func hand_cost_text(effect: Dictionary) -> String:
 	var duration: String = {"hand":"留在手牌期间","end_of_turn":"本回合","match":"永久"}[effect.duration]
-	var change := "费用变为%d" % effect.cost_set if effect.has("cost_set") else "费用%s%d（最低0）" % ["+" if effect.cost_delta>0 else "", effect.cost_delta]
+	var change := "费用变为%d" % effect.cost_set if effect.has("cost_set") else "费用%s%d（最低%d）" % ["+" if effect.cost_delta>0 else "", effect.cost_delta, int(effect.get("min_cost",0))]
 	if effect.selection == "event_card": return "%s，这张返回手牌的%s%s" % [duration, hand_filter_text(effect.get("filter",{}), "牌"), change]
 	var filter: Dictionary = effect.get("filter",{})
-	var described := filter.has("kind") or filter.has("unit_class") or filter.has("card_name") or filter.has("name_contains")
+	var described := filter.has("kind") or filter.has("unit_class") or filter.has("card_name") or filter.has("name_contains") or filter.has("prefix")
 	var cards := ("己方手牌中的" + hand_filter_text(filter)) if described else "己方手牌" + hand_filter_text(filter)
 	return "%s，%s%s%s" % [duration, {"chosen":"选择一张","random":"随机一张","all":"所有","self":"本卡这张","drawn":"本组刚抽到的"}[effect.selection], cards, change]
 
 static func _card_filter_text(filter: Dictionary) -> String:
-	return ("与所弃卡同名的" if filter.get("same_as_discarded",false) else "名称含【%s】的" % filter.name_contains if filter.has("name_contains") else "【%s】" % filter.card_name if filter.has("card_name") else "") + ("单位" if filter.get("kind") == "unit" else "")
+	return (prefix_text(filter.prefix) if filter.has("prefix") else "")+("与所弃卡同名的" if filter.get("same_as_discarded",false) else "名称含【%s】的" % filter.name_contains if filter.has("name_contains") else "【%s】" % filter.card_name if filter.has("card_name") else "") + ("单位" if filter.get("kind") == "unit" else "")
 
 static func _modify_cards_text(effect: Dictionary, definition: Dictionary) -> String:
 	var zones := PackedStringArray()
@@ -1573,6 +1635,57 @@ static func bold_rules_text(text: String, d: Dictionary) -> String:
 		else: result+=text[at].replace("[","[lb]");at+=1
 	return result
 
+## 0.18.0: "带「异想体」前缀的".
+static func prefix_text(prefix: String) -> String:
+	return "带「%s」前缀的" % prefix
+
+## 0.18.0: prefixes, levels and rampant state in a unit filter or selector.
+static func _identity_filter_text(f: Dictionary) -> String:
+	var text := prefix_text(f.prefix) if f.has("prefix") else ""
+	if f.has("without_prefix"): text += "不带「%s」前缀的" % f.without_prefix
+	if f.has("min_level") and f.has("max_level"): text += "等级%d至%d的" % [int(f.min_level), int(f.max_level)]
+	elif f.has("min_level"): text += "等级不低于%d的" % int(f.min_level)
+	elif f.has("max_level"): text += "等级不高于%d的" % int(f.max_level)
+	if f.has("rampant"): text += "失控的" if f.rampant else "未失控的"
+	return text
+
+## 0.18.0: "己方「逆卡巴拉」计数器".
+static func player_counter_text(v: Dictionary) -> String:
+	return ("己方" if v.player_counter.player == "owner" else "敌方") + "「%s」计数器" % v.player_counter.counter
+
+const LEVEL_NAMES := {"roman":["I","II","III","IV","V"], "risk":["ZAYIN","TETH","HE","WAW","ALEPH"]}
+
+## The level badge text: roman I–V or risk ZAYIN–ALEPH; empty without a level.
+static func level_label(d: Dictionary) -> String:
+	if not d.has("level"): return ""
+	return LEVEL_NAMES.get(str(d.get("level_style","roman")), LEVEL_NAMES.roman)[clampi(int(d.level),1,5)-1]
+
+## "失控时：攻击当前防御最低的单位；失控时被消灭，击杀方获得【审判】".
+static func rampage_text(d: Dictionary) -> String:
+	var r: Dictionary = d.rampage
+	var whom: String = "范围内当前防御最低" if r.get("target") == "lowest_health" else "范围内攻击力最高"
+	var act: String = {"attack":"攻击%s的单位" % whom, "halve_health":"使%s的单位当前防御减半（向上取整，最低1）" % whom, "strike_supports":"在前线时对双方后援线攻击力最高的单位各造成%d点伤害，否则攻击%s的单位" % [int(r.get("amount",0)), whom]}[r.get("action","attack")]
+	var text := "失控时：" + act
+	if r.has("reward_token"):
+		var name: String = r.reward_token
+		for token in d.get("tokens",[]):
+			if token.token_id == r.reward_token: name = token.name
+		text += "；失控时被消灭，击杀方获得【%s】" % name
+	return text
+
+## "引发收容失效：定向召唤【白夜】" or a random abnormality from the starting decks.
+static func breach_text(e: Dictionary, d: Dictionary) -> String:
+	var who: String = "" if e.get("player","owner") == "owner" else "使敌方"
+	var what: String
+	if e.has("token_id"):
+		var name: String = e.token_id
+		for token in d.get("tokens",[]):
+			if token.token_id == e.token_id: name = token.name
+		what = "定向召唤【%s】" % name
+	else:
+		what = "从%s起始牌组随机召唤一个%s单位" % ["双方" if e.pool.player == "both" else "己方", draw_filter_text(e.pool.filter)]
+	return "%s引发收容失效：%s（落点阵线上不带「%s」前缀的单位全部消灭，召唤的单位失控）" % [who, what, e.get("spare_prefix","异想体")]
+
 static func _filter_detail(f: Dictionary) -> String:
 	var text: String=("老兵" if f.is_veteran else "非老兵") if f.has("is_veteran") else ""
 	if f.has("attack_rank"): text = ("攻击力最低的" if f.attack_rank == "lowest" else "攻击力最高的") + text
@@ -1586,6 +1699,7 @@ static func _filter_detail(f: Dictionary) -> String:
 		if f.has(key): text+=("攻击力" if key=="attack" else "防御力")+{"gt":"大于","gte":"不少于","eq":"等于","ne":"不等于","lte":"不多于","lt":"小于"}[f[key].cmp]+str(f[key].value)+"的"
 	if f.has("attack_parity"): text+="攻击力为"+("偶" if f.attack_parity=="even" else "奇")+"数的"
 	if f.has("adjacent_to"): text+=("自身" if f.adjacent_to=="self" else "所选单位")+"左右相邻的"
+	text = _identity_filter_text(f) + text
 	return _sin_filter_text(f)+("费用"+{"gt":"大于","gte":"不少于","eq":"等于","ne":"不等于","lte":"不多于","lt":"小于"}[f.cost.cmp]+str(f.cost.value)+"的" if f.has("cost") else "")+text
 
 static func _valid_parameter(value: Variant, spec: Dictionary) -> bool:
@@ -1597,7 +1711,10 @@ static func _valid_parameter(value: Variant, spec: Dictionary) -> bool:
 static func _unbound_effects(effects: Array) -> Array:
 	var result := []
 	for e in effects:
-		if e.op in ["if_drawn","if_killed","if_destroyed","schedule"]:result.append_array(_unbound_effects(branch_children(e)))
+		if e.op == "modify_player_counter" and e.has("at_zero"):
+			result.append(e)
+			result.append_array(_unbound_effects(branch_children(e)))
+		elif e.op in ["if_drawn","if_killed","if_destroyed","schedule"]:result.append_array(_unbound_effects(branch_children(e)))
 		elif e.op=="choose_effect":
 			for option in e.options:
 				if not option.has("target"):result.append_array(_unbound_effects(option.effects))
@@ -1612,4 +1729,4 @@ static func _sin_filter_text(f: Dictionary) -> String:
 	return text
 
 static func _played_card_filter_text(f: Dictionary) -> String:
-	return ("【"+f.card_name+"】" if f.has("card_name") else "名称含【"+f.name_contains+"】的" if f.has("name_contains") else "")+_sin_filter_text(f)+str({"unit":"单位","order":"指令","field":"场地","counter":"反制"}.get(f.get("kind"),"牌"))
+	return (prefix_text(f.prefix) if f.has("prefix") else "")+("【"+f.card_name+"】" if f.has("card_name") else "名称含【"+f.name_contains+"】的" if f.has("name_contains") else "")+_sin_filter_text(f)+str({"unit":"单位","order":"指令","field":"场地","counter":"反制"}.get(f.get("kind"),"牌"))

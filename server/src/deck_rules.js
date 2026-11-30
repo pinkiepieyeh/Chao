@@ -28,6 +28,15 @@ export const RARITIES = {standard:{name:'普通',limit:4},limited:{name:'限定'
 export const rarityOf = definition => definition.rarity ?? 'standard';
 export const copyLimit = definition => RARITIES[rarityOf(definition)]?.limit ?? 0;
 export const cardNameKey = definition => definition.name.normalize('NFC').trim().toLowerCase();
+// 0.18.0: a complete deck with any 「异想体」 card must also carry a 「光之种」 card.
+export const LIGHT_SEED='光之种', ABNORMALITY='异想体';
+const prefixed=(d,p)=>Array.isArray(d?.prefixes)&&d.prefixes.includes(p);
+export function lightSeedError(cards){
+  const defs=cards.map(card=>card.definition??card.source??card);
+  if(defs.some(d=>prefixed(d,LIGHT_SEED)))return '';
+  const abnormality=defs.find(d=>prefixed(d,ABNORMALITY));
+  return abnormality?`“${abnormality.name}”是异想体，牌组需要携带一张「光之种」卡。`:'';
+}
 export function checkDeckCopies(cards) {
   const groups=new Map();
   for(const card of cards){
@@ -38,7 +47,7 @@ export function checkDeckCopies(cards) {
     const keys=['name:'+cardNameKey(d),...(card.card_id?['id:'+card.card_id]:[])];
     for(const key of keys){const group=groups.get(key)??{count:0,limit:4};group.count++;group.limit=Math.min(group.limit,limit);groups.set(key,group);if(group.count>group.limit)return `“${d.name}”最多携带 ${group.limit} 张。`;}
   }
-  return '';
+  return cards.length===DECK_SIZE?lightSeedError(cards):'';
 }
 
 export function deckFactions(cards, factions, mainId=null, allyId=null) {

@@ -14,7 +14,7 @@ const FORK_RETRIES = 10;
 const FORK_RETRY_MS = 3000;
 const STATUS_POLL_MS = 8000;
 const STATUS_WAIT_MS = 120000;
-export const CARD_FILE = /^submissions\/inbox\/(pack-[0-9a-f]{12}\.pack\.json|pack-[0-9a-f]{12}-[0-9a-f]{12}\.png|card-[0-9a-f]{12}\.(card\.json|png))$/;
+export const CARD_FILE = /^submissions\/inbox\/(pack-[0-9a-f]{12}\.pack\.json|pack-[0-9a-f]{12}-[0-9a-f]{12}\.png|effect-[0-9a-f]{64}\.json|card-[0-9a-f]{12}\.(card\.json|png))$/;
 const MARKER = /^<!-- chao-validation sha:([0-9a-f]+) status:(ok|failed) -->/;
 
 class GhError extends Error {
@@ -100,7 +100,7 @@ function fallback(saved, error) {
 
 const notSubmitted = saved => ({...saved, blocked: true, next: '卡包没有通过程序校验，没有提交。按 errors 修改并重新校验；不能用其他方式提交。'});
 const encoded = path => readFileSync(path).toString('base64');
-const packFiles = saved => [...saved.art_files, saved.pack_file];
+const packFiles = saved => [...saved.art_files, ...(saved.effect_files ?? []), saved.pack_file];
 
 function pullBody(saved) {
   const lines = [`由巢战 DSH 制卡插件 ${PLUGIN_VERSION} 提交的卡包。`, `**卡包：** 《${saved.name}》，${saved.card_count} 张`, `**署名：** ${saved.pack.author}`];

@@ -1,12 +1,13 @@
 // Maintainer tools: review pending submissions, merge them, and publish them to the catalog through the GitHub API.
 // Text inside a pull request comes from other players, so reviewers only ever see fields derived from the checked card.
-import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {basename, join} from 'node:path';
 import {rulesText} from '../runtime/server/src/validation.js';
 import {acceptFile, replacedSummary} from '../runtime/tools/library/accept.mjs';
 import {catalogText} from '../runtime/tools/library/catalog_io.mjs';
-import {checkPack, checkSubmission, MAX_PNG, strayPackArt} from '../runtime/tools/library/submission.mjs';
+import {checkPack, checkSubmission, MAX_PNG, strayEffects, strayPackArt} from '../runtime/tools/library/submission.mjs';
+import {EFFECT_FILE} from '../runtime/server/src/vfx_recipe.js';
 import {CARD_FILE, UPSTREAM, api, ghRunner, readStatus, reasonFor} from './github.mjs';
 
 const INBOX = 'submissions/inbox', ACCEPTED = 'submissions/accepted';
@@ -30,6 +31,8 @@ const SKIP_MEDIA = {skipMedia: true};
 const isSubmission = name => name.endsWith('.pack.json') || name.endsWith('.card.json');
 /** The art that travels with one submission file in the inbox. */
 const artFor = (name, names) => name.endsWith('.pack.json') ? names.filter(other => other.startsWith(name.replace('.pack.json', '-')) && other.endsWith('.png')) : names.filter(other => other === name.replace('.card.json', '.png'));
+/** Custom effect files in the inbox (effect-<sha256>.json); a pack takes the ones its cards use. */
+const effectNames = names => names.filter(name => EFFECT_FILE.test(name));
 
 const mainHead = async (run, signal) => (await api(run, 'GET', `repos/${UPSTREAM}/git/ref/heads/main`, undefined, signal)).object.sha;
 
@@ -78,6 +81,7 @@ async function inspectPull(run, pull, catalog, directory, signal) {
     else cards.push(describe(result.compiled, {file: name, author: result.submission.author, artPath: result.artPath, target: result.target}));
   }
   for (const name of strayPackArt(allowed.map(file => basename(file.filename)), packs.filter(pack => pack.digest))) problems.push(`${name} 不属于卡包里的任何一张卡。`);
+  for (const name of strayEffects(allowed.map(file => basename(file.filename)), packs.filter(pack => pack.cards))) problems.push(`${name} 没有被卡包里的任何一张卡使用。`);
   if (!cards.length && !problems.length) problems.push('这个 PR 里没有卡包文件。');
   return {cards, problems};
 }
@@ -119,13 +123,14 @@ async function publish(run, signal, only = null) {
     const entries = await inboxEntries(run, head, signal);
     const names = entries.map(entry => entry.name);
     const wanted = entries.filter(entry => isSubmission(entry.name) && (!only || only.includes(entry.name)));
-    const published = [], skipped = [], tree = [];
+    const published = [], skipped = [], tree = [], moved = new Set();
     const move = entry => tree.push({path: `${ACCEPTED}/${entry.name}`, mode: FILE_MODE, type: 'blob', sha: entry.sha}, {path: `${INBOX}/${entry.name}`, mode: FILE_MODE, type: 'blob', sha: null});
 
     await withTemp(async directory => {
       for (const entry of wanted) {
         const art = artFor(entry.name, names).map(name => entries.find(item => item.name === name));
-        for (const item of [entry, ...art]) writeFileSync(join(directory, item.name), await download(run, UPSTREAM, item.sha, signal));
+        const effects = effectNames(names).map(name => entries.find(item => item.name === name));
+        for (const item of [entry, ...art, ...effects]) writeFileSync(join(directory, item.name), await download(run, UPSTREAM, item.sha, signal));
         // A pack is all-or-nothing, exactly as CI and the local intake script treat it.
         const result = acceptFile(join(directory, entry.name), catalog, SKIP_MEDIA);
         if (result.errors.length) {
@@ -139,6 +144,12 @@ async function publish(run, signal, only = null) {
             tree.push({path: `data/art/${accepted.art.id}.bin`, mode: FILE_MODE, type: 'blob', sha: blob.sha});
           }
           published.push({name: accepted.record.definition.name, revision: accepted.record.revision, revised: Boolean(accepted.previous), file: entry.name});
+        }
+        for (const effect of result.effects ?? []) {
+          const blob = await api(run, 'POST', `repos/${UPSTREAM}/git/blobs`, {content: readFileSync(effect.path).toString('base64'), encoding: 'base64'}, signal);
+          tree.push({path: `data/effects/${effect.id}.json`, mode: FILE_MODE, type: 'blob', sha: blob.sha});
+          const file = entries.find(item => item.name === basename(effect.path));
+          if (file && !moved.has(file.name)) { moved.add(file.name); move(file); }
         }
         for (const item of [entry, ...art]) move(item);
       }

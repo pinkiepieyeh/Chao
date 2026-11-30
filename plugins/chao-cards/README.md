@@ -10,10 +10,10 @@
 
 1. 打开 DSH Desktop，在应用菜单选择 **Manage dsh Command… → Install**，注册 `dsh` 命令。
 2. 完全退出 DSH Desktop，然后打开一个**新的**终端，运行 `dsh --version` 确认命令可用。
-3. 下载 `dsh-plugin-chao-cards-0.13.0.tgz`，放到以后不会移动的位置，在文件所在目录运行：
+3. 下载 `dsh-plugin-chao-cards-0.14.0.tgz`，放到以后不会移动的位置，在文件所在目录运行：
 
    ```bash
-   dsh plugin --profile desktop add ./dsh-plugin-chao-cards-0.13.0.tgz
+   dsh plugin --profile desktop add ./dsh-plugin-chao-cards-0.14.0.tgz
    ```
 
 4. 重新打开 DSH Desktop。
@@ -56,7 +56,7 @@ gh auth login
 
 卡包保存在用户目录的 `巢战卡牌/packs` 文件夹，可用环境变量 `CHAO_CARDS_OUTPUT` 修改。
 
-实战试卡需要 Windows 版游戏 0.17.0 或更新版本，导入卡包也需要 0.17.0，第一次试卡时 AI 会询问 `Frontline-*.exe` 的路径。
+实战试卡需要 Windows 版游戏 0.18.0 或更新版本，导入卡包也需要 0.18.0，第一次试卡时 AI 会询问 `Frontline-*.exe` 的路径。
 
 ### 规则
 
@@ -79,6 +79,7 @@ gh auth login
 | `chao_rules` | 分页读取制卡规则 |
 | `chao_card_schema` | 查询卡牌和单个效果的结构 |
 | `chao_catalog` | 查询词条、阵营和已有卡牌 |
+| `chao_effects` | 列出内置战斗特效、取出配方、校验自定义特效配方 |
 | `chao_get_card` | 读取已有卡牌的完整定义，用于修改 |
 | `chao_validate_card` | 按 PR 校验的同一套规则检查卡牌 |
 | `chao_trial_card` | 在真实游戏引擎里试玩，返回逐步战报 |

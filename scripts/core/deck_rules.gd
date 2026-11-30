@@ -49,6 +49,27 @@ static func limit(definition: Dictionary) -> int:
 	return int(LIMITS.get(rarity(definition), 0))
 static func name_key(definition: Dictionary) -> String:
 	return CardRuntime.normalize_text(str(definition.get("name", ""))).strip_edges().to_lower()
+## 0.18.0: a complete deck with any 「异想体」 card must also carry a 「光之种」 card; carrying one activates the
+## 逆卡巴拉 counter from the start of the match.
+const LIGHT_SEED := "光之种"
+const ABNORMALITY := "异想体"
+const QLIPHOTH := "逆卡巴拉"
+const QLIPHOTH_START := 3
+
+static func has_prefix(definition: Dictionary, prefix: String) -> bool:
+	return prefix in definition.get("prefixes", [])
+
+static func carries_light_seed(cards: Array) -> bool:
+	return cards.any(func(card): return card is Dictionary and has_prefix(card.get("definition", card.get("source", card)), LIGHT_SEED))
+
+static func light_seed_error(cards: Array) -> String:
+	if carries_light_seed(cards): return ""
+	for card in cards:
+		if not card is Dictionary: continue
+		var definition: Dictionary = card.get("definition", card.get("source", card))
+		if has_prefix(definition, ABNORMALITY): return "“%s”是异想体，牌组需要携带一张「光之种」卡。" % str(definition.get("name", ""))
+	return ""
+
 static func check_copies(cards: Array) -> String:
 	var groups := {}
 	for card in cards:
@@ -71,6 +92,7 @@ static func check_copies(cards: Array) -> String:
 			group.limit = mini(group.limit, maximum)
 			groups[key] = group
 			if group.count > group.limit: return "“%s”最多携带 %d 张。" % [definition.name, group.limit]
+	if cards.size() == DECK_SIZE: return light_seed_error(cards)
 	return ""
 
 static func factions(cards: Array, registry: Dictionary, main_id: String = "", _ally_id: String = "", infer := false) -> Dictionary:

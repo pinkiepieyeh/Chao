@@ -42,7 +42,7 @@ static func download(path: String, limit: int, tree: SceneTree) -> PackedByteArr
 		tree.root.add_child(http)
 		var bytes := PackedByteArray()
 		if http.request(str(root)+path) == OK:
-			var tracked := DownloadTracker.track(http, "卡牌音效" if path.begins_with("data/sounds/") else "卡图")
+			var tracked := DownloadTracker.track(http, "卡牌音效" if path.begins_with("data/sounds/") else ("卡牌特效" if path.begins_with("data/effects/") else "卡图"))
 			var response: Array = await http.request_completed
 			DownloadTracker.finish(tracked)
 			if response[0] == HTTPRequest.RESULT_SUCCESS and response[1] == 200: bytes = response[3]

@@ -222,6 +222,58 @@ for(const x of [1,3,10,11]){
  // 0.17.0: sound slots take a built-in preset or an uploaded hash.
  for(const [name,sounds] of Object.entries({preset:{attack:"builtin:cannon",death:"builtin:explosion_large"},hash:{attack:"a".repeat(64)},unknown:{attack:"builtin:nope"},prefix:{attack:"builtin:"},mixed:{play:"builtin:summon",damage:"b".repeat(64)}}))
   add("0170/sounds/"+name,{...base("unit"),media:{sounds}});
+ // 0.18.0: prefixes, levels, player counters, breach and rampage.
+ const tok=(id,name,extra={})=>({token_id:id,name,unit_class:'infantry',attack:2,health:3,keywords:[],...extra});
+ const ego={token_id:'ego',name:'E.G.O.',kind:'order',cost:2,operation_cost:0,unit_class:null,attack:0,health:0,keywords:[],play_target:null,abilities:[{trigger:'on_play',effects:[{op:'draw',player:'owner',amount:1}]}]};
+ const count=(at_zero,amount=-1)=>({op:'modify_player_counter',player:'owner',counter:'逆卡巴拉',amount,initial:3,...(at_zero?{at_zero}:{})});
+ const pool={op:'breach',pool:{player:'owner',filter:{prefix:'异想体'}}};
+ for(const [name,extra] of Object.entries({
+  prefixes:{prefixes:['异想体','黑森林']},too_many:{prefixes:['一','二','三','四']},spaced:{prefixes:[' 员工']},long:{prefixes:['一二三四五六七八九']},dup:{prefixes:['甲','甲']},
+  level:{level:3},risk:{level:5,level_style:'risk'},style_only:{level_style:'risk'},level0:{level:0},level6:{level:6},
+  rampage:{rampage:{target:'lowest_health'}},halve:{rampage:{action:'halve_health'}},strike:{rampage:{action:'strike_supports',amount:2}},strike_missing:{rampage:{action:'strike_supports'}},amount_extra:{rampage:{amount:2}},
+  reward:{rampage:{reward_token:'ego'},tokens:[ego]},reward_missing:{rampage:{reward_token:'ego'}},
+ }))add('0180/identity/'+name,{...base('unit'),...extra});
+ for(const [name,effects] of Object.entries({builtin:{attack:'builtin:attack_tank',death:'builtin:death_vehicle'},hash:{hit:'ab'.repeat(32),play:'builtin:order_friendly'},all:{play:'builtin:field',deploy:'builtin:summon',attack:'builtin:attack_generic',hit:'builtin:hit_small',heal:'builtin:heal',death:'builtin:death_unit',trigger:'builtin:trigger'},slot:{move:'builtin:summon'},unknown:{attack:'builtin:nuke'},upper:{attack:'AB'.repeat(32)},short:{attack:'ab'},recipe:{attack:{format:'chao-vfx-v1',layers:[]}},empty:{}}))add('0180/effects/'+name,{...base('unit'),media:{effects}});
+ add('0180/effects/token',{...base('unit'),tokens:[tok('t','衍生',{media:{effects:{death:'builtin:death_vehicle'}}})],abilities:[{trigger:'on_play',effects:[{op:'summon',token_id:'t',amount:1,row:'support'}]}]});
+ add('0180/effects/order',{...order([{op:'draw',player:'owner',amount:1}]),media:{effects:{play:'builtin:order_enemy'},sounds:{play:'builtin:gong'}}});
+ add('0180/identity/order-rampage',{...order([{op:'draw',player:'owner',amount:1}]),rampage:{}});
+ add('0180/identity/order-level',{...order([{op:'draw',player:'owner',amount:1}]),prefixes:['E.G.O.'],level:2});
+ add('0180/identity/token',{...base('unit'),tokens:[tok('t','衍生',{prefixes:['异想体'],level:2,level_style:'risk',rampage:{action:'halve_health'}})],abilities:[{trigger:'on_play',effects:[{op:'summon',token_id:'t',amount:1}]}]});
+ add('0180/identity/token-style',{...base('unit'),tokens:[tok('t','衍生',{level_style:'risk'})],abilities:[{trigger:'on_play',effects:[{op:'summon',token_id:'t',amount:1}]}]});
+ for(const [name,effects] of Object.entries({
+  plain:[count()],zero:[count(undefined,0)],pool:[count([{effects:[pool]}])],
+  branches:[count([{premise:{test:'compare',left:{stack_count:{target:'self',stack:'赐福'}},cmp:'gte',right:12},effects:[{op:'breach',token_id:'w'}]},{effects:[pool]}])],
+  nested:[count([{effects:[count([{effects:[pool]}])]}])],
+  four_branches:[count([{effects:[pool]},{effects:[pool]},{effects:[pool]},{effects:[pool]}])],
+  bad_premise:[count([{premise:{test:'compare',left:{stat:'nope'},cmp:'gte',right:1},effects:[pool]}])],
+  set:[{op:'set_player_counter',player:'opponent',counter:'逆卡巴拉',amount:2}],set_big:[{op:'set_player_counter',player:'owner',counter:'x',amount:100}],
+  long_name:[{...count(),counter:'一二三四五六七八九十一二三四五六七'}],
+  then_summoned:[count([{effects:[{op:'breach',token_id:'w'},{op:'modify_stats',target:'summoned',attack_delta:1,health_delta:0,duration:'battle'}]}])],
+  summoned_first:[count([{effects:[{op:'modify_stats',target:'summoned',attack_delta:1,health_delta:0,duration:'battle'},{op:'breach',token_id:'w'}]}])],
+  breach_both:[{op:'breach',token_id:'w',pool:{player:'owner',filter:{prefix:'异想体'}}}],breach_none:[{op:'breach'}],breach_bad_token:[{op:'breach',token_id:'nope'}],
+  breach_spare:[{op:'breach',token_id:'w',spare_prefix:'员工',player:'opponent'}],
+  breach_pool_both:[{op:'breach',pool:{player:'both',filter:{prefix:'异想体',sins:['pride',null]}}}],
+  heal_count:[{op:'heal',target:'all_units',amount:1},{op:'modify_stacks',target:'self',stack:'赐福',amount:{stat:'healed_units'},duration:'battle'}],
+ }))add('0180/counter/'+name,{...base('unit'),tokens:[tok('w','白夜',{prefixes:['异想体']})],abilities:[{trigger:'after_action',effects}]});
+ for(const [name,premise] of Object.entries({
+  counter:{test:'compare',left:{player_counter:{player:'owner',counter:'逆卡巴拉'}},cmp:'lte',right:1},
+  counter_bad:{test:'compare',left:{player_counter:{player:'both',counter:'逆卡巴拉'}},cmp:'lte',right:1},
+  healed:{test:'compare',left:{stat:'healed_units'},cmp:'gte',right:1},
+  level:{test:'compare',left:{unit_stat:{target:'self',stat:'level'}},cmp:'gte',right:3},
+  rampant:{test:'unit_state',target:'self',state:'is_rampant'},
+  count_prefix:{test:'compare',left:{count_units:{side:'ally',prefix:'黑森林',distinct_by:'name'}},cmp:'gte',right:2},
+  count_levels:{test:'compare',left:{count_units:{side:'ally',min_level:2,max_level:4,rampant:false,without_prefix:'异想体'}},cmp:'gte',right:1},
+  matches:{test:'unit_matches',target:'self',filter:{prefix:'员工'}},
+  hand_prefix:{test:'hand_contains',player:'owner',filter:{prefix:'E.G.O.'}},
+ }))add('0180/premise/'+name,{...base('unit'),abilities:[{trigger:'own_turn_start',premise,effects:[{op:'draw',player:'owner',amount:1}]}]});
+ for(const [name,f] of Object.entries({prefix:{prefix:'员工'},without:{without_prefix:'异想体'},levels:{min_level:2,max_level:5},rampant:{rampant:true},bad_level:{min_level:0}}))
+  add('0180/unit-filter/'+name,order([{op:'damage',target:'all_enemy_units',amount:1,unit_filter:f}]));
+ add('0180/play-target',order([{op:'damage',target:'chosen',amount:1}],{side:'ally',row:'any',prefix:'员工',min_level:3}));
+ for(const [name,filter] of Object.entries({prefix:{prefix:'E.G.O.'},kind:{prefix:'研发',kind:'order'}}))add('0180/hand-cost/'+name,order([{op:'modify_hand_cost',selection:'chosen',filter,cost_delta:-1,min_cost:1,duration:'hand'}]));
+ add('0180/hand-cost/raise',order([{op:'modify_hand_cost',selection:'chosen',filter:{prefix:'E.G.O.'},cost_delta:1,min_cost:1,duration:'hand'}]));
+ add('0180/draw-prefix',order([{op:'draw',player:'owner',amount:1,filter:{prefix:'异想体'}}]));
+ add('0180/transform-keep',{...order([{op:'transform',target:'chosen',token_id:'f',inherit:'none',keep_state:true}],{side:'ally',row:'any',prefix:'员工'}),tokens:[tok('f','E.G.O. 形态')]});
+ add('0180/trigger-accident',{...base('unit'),abilities:[{trigger:'own_accident_resolved',effects:[{op:'draw',player:'owner',amount:1}]}]});
 }
 const dir = await mkdtemp(join(tmpdir(), 'frontline-mechanics-parity-'));
 try {

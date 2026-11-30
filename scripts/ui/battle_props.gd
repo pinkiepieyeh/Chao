@@ -55,6 +55,35 @@ func update_headquarters_art() -> void:
 		if hq_art_id==requested: hq_art=image
 	queue_redraw()
 
+## 0.18.0 逆卡巴拉 panel: one pip per point of the initial value, the number, and the containment state.
+## value/maximum are the counter and its initial value; active means a breach is in progress.
+const QLIPHOTH_CALM := Color("57d1c0")
+const QLIPHOTH_WARN := Color("e8b44a")
+const QLIPHOTH_BREACH := Color("e04848")
+
+func _draw_counters(w: float, h: float, font: Font) -> void:
+	var lines := title.split("\n")
+	var tone := QLIPHOTH_BREACH if active or value <= 0 else QLIPHOTH_WARN if value == 1 else QLIPHOTH_CALM
+	var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() / 180.0) if active else 1.0
+	draw_rect(Rect2(0, 0, w, h - 8), Color("10121580"))
+	draw_rect(Rect2(0, 0, 3, h - 8), tone.lerp(Color.WHITE, 0.15))
+	draw_string(font, Vector2(16, 22), lines[0] + "计数器", HORIZONTAL_ALIGNMENT_LEFT, w - 80, 13, Color("aab0b8"))
+	var display := ChaoUI.display_font()
+	draw_string(display, Vector2(w - 62, 62), str(value), HORIZONTAL_ALIGNMENT_RIGHT, 48, 44, tone)
+	var slots := clampi(maxi(maximum, value), 0, 8)
+	for i in slots:
+		var center := Vector2(26 + i * 24, 46)
+		if i < value:
+			draw_circle(center, 8.5, tone)
+			draw_circle(center, 4.0, tone.lerp(Color.WHITE, 0.55))
+		else:
+			draw_arc(center, 8.0, 0, TAU, 24, tone.darkened(0.35), 2.0, true)
+	var state_text := "收容失效中" if active else "已归零" if value <= 0 else "收容中"
+	draw_string(font, Vector2(16, h - 18), state_text, HORIZONTAL_ALIGNMENT_LEFT, 80, 12, Color(tone, pulse))
+	if lines.size() > 1 and not lines[1].is_empty():
+		draw_string(font, Vector2(92, h - 18), lines[1], HORIZONTAL_ALIGNMENT_RIGHT, w - 104, 12, Color("d8dde2"))
+	if active: queue_redraw()
+
 func _draw() -> void:
 	var w := size.x
 	var h := size.y
@@ -75,6 +104,9 @@ func _draw() -> void:
 		var width:=w-30
 		draw_rect(Rect2(15,88,width,4),Color("ffffff1c"))
 		if maximum>0:draw_rect(Rect2(15,88,width*clampf(float(value)/maximum,0,1),4),accent)
+		return
+	if kind == "counters":
+		_draw_counters(w, h, font)
 		return
 	if kind == "end":
 		# The main action of the table, in the accent colour while it is yours.

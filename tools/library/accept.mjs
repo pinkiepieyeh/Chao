@@ -71,7 +71,7 @@ export function acceptFile(path, catalog, {skipMedia = false, series = null, rep
       next = accepted.catalog;
       results.push({...accepted, artBytes, artPath: card.artPath});
     }
-    return {errors: [], catalog: next, results, files: [path, ...results.map(result => result.artPath).filter(Boolean)], name: checked.pack.name, author: checked.pack.author.trim()};
+    return {errors: [], catalog: next, results, effects: checked.effects ?? [], files: [path, ...results.map(result => result.artPath).filter(Boolean), ...(checked.effects ?? []).map(effect => effect.path)], name: checked.pack.name, author: checked.pack.author.trim()};
   }
   const checked = checkSubmission(path, catalog, {skipMedia});
   if (checked.errors.length) return {errors: checked.errors};

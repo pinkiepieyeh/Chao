@@ -1,7 +1,7 @@
 import {shortText} from '../../web/card_text.mjs';
 import {compactRules} from './rules_compact.js';
 import Ajv from 'ajv';
-import {validatePremise, premiseText, premiseUnitQueries, unitClassText,unitCountText,validStackName,unitValue,unitValueText,filterDetail, maxUnitStatText} from './premises.js';
+import {validatePremise, premiseText, premiseUnitQueries, unitClassText,unitCountText,validStackName,unitValue,unitValueText,filterDetail, maxUnitStatText, playerCounterText, prefixText} from './premises.js';
 import {readFileSync} from 'node:fs';
 import {canonical, normalize, hash, fail} from './codec.js';
 import {discriminate, diagnose} from './schema_diagnostics.js';
@@ -33,14 +33,16 @@ function validateRefAbilities(def,ref){
  }else if(ref.abilities!==undefined)fail('INVALID_KEYWORD_PARAMS','仅逐卡配置词条可填写独立效果。');
 }
 // Effects nested under a branch op; if_destroyed keeps them in tiers (#151).
-export const branchChildren=e=>e.op==='if_destroyed'?(e.tiers??[]).flatMap(t=>t.effects??[]):(e.effects??[]);
-export const unboundEffects=effects=>effects.flatMap(e=>['if_drawn','if_killed','if_destroyed','schedule'].includes(e.op)?unboundEffects(branchChildren(e)):e.op==='choose_effect'?e.options.filter(o=>!o.target).flatMap(o=>unboundEffects(o.effects)):[e]);
-export const walkEffects=effects=>effects.flatMap(e=>[e,...(['if_drawn','if_killed','if_destroyed','schedule'].includes(e.op)?walkEffects(branchChildren(e)):e.op==='choose_effect'?e.options.flatMap(o=>walkEffects(o.effects)):[])]);
-const scopedEffects=(effects,trigger)=>effects.flatMap(effect=>[{effect,trigger},...(['if_drawn','if_killed','if_destroyed','schedule'].includes(effect.op)?scopedEffects(branchChildren(effect),effect.op==='schedule'?effect.trigger:trigger):effect.op==='choose_effect'?effect.options.flatMap(o=>scopedEffects(o.effects,trigger)):[])]);
+export const branchChildren=e=>e.op==='if_destroyed'?(e.tiers??[]).flatMap(t=>t.effects??[]):e.op==='modify_player_counter'?(e.at_zero??[]).flatMap(b=>b.effects):(e.effects??[]);
+// 0.18.0: a player counter change runs itself and carries its at_zero branches.
+const zeroBranches=e=>e.op==='modify_player_counter'&&e.at_zero!==undefined;
+export const unboundEffects=effects=>effects.flatMap(e=>zeroBranches(e)?[e,...unboundEffects(branchChildren(e))]:['if_drawn','if_killed','if_destroyed','schedule'].includes(e.op)?unboundEffects(branchChildren(e)):e.op==='choose_effect'?e.options.filter(o=>!o.target).flatMap(o=>unboundEffects(o.effects)):[e]);
+export const walkEffects=effects=>effects.flatMap(e=>[e,...(zeroBranches(e)||['if_drawn','if_killed','if_destroyed','schedule'].includes(e.op)?walkEffects(branchChildren(e)):e.op==='choose_effect'?e.options.flatMap(o=>walkEffects(o.effects)):[])]);
+const scopedEffects=(effects,trigger)=>effects.flatMap(effect=>[{effect,trigger},...(zeroBranches(effect)?scopedEffects(branchChildren(effect),trigger):['if_drawn','if_killed','if_destroyed','schedule'].includes(effect.op)?scopedEffects(branchChildren(effect),effect.op==='schedule'?effect.trigger:trigger):effect.op==='choose_effect'?effect.options.flatMap(o=>scopedEffects(o.effects,trigger)):[])]);
 const leaves=effects=>walkEffects(effects).filter(e=>!['choose_effect','if_drawn','if_killed','if_destroyed','schedule'].includes(e.op));
 function effectPaths(effects){let paths=[[]];for(const e of effects)paths=e.op==='choose_effect'?paths.flatMap(p=>e.options.map(o=>[...p,...(o.target?[]:o.effects)])):paths.map(p=>[...p,e]);return paths;}
 const effectChooses=e=>['chosen','adjacent_to_chosen','chosen_and_adjacent'].includes(e.target)||[e.amount,e.attack_delta,e.health_delta,e.value].some(v=>unitValue(v)?.target==='chosen');
-const eventTriggers=['on_keyword_lost','own_unit_deployed','enemy_unit_deployed','own_order_played','enemy_order_played','own_card_played','enemy_card_played','after_attacked','own_unit_moved','enemy_unit_moved','on_kill','on_attacked','on_damaged','on_stack_gained','after_attack','after_move','after_action','own_unit_died','enemy_unit_died','on_attack','own_unit_entered','enemy_unit_entered','own_unit_attacked_hq','enemy_unit_attacked_hq','own_unit_became_veteran','enemy_unit_became_veteran','on_veteran','own_unit_attacked','enemy_unit_attacked','own_unit_retreated','enemy_unit_retreated','own_unit_returned','enemy_unit_returned','on_leave','own_counter_triggered','any_counter_triggered','unit_attack_changed','own_counter_returned','own_kredit_slot_gained','enemy_kredit_slot_gained'];
+const eventTriggers=['on_keyword_lost','own_unit_deployed','enemy_unit_deployed','own_order_played','enemy_order_played','own_card_played','enemy_card_played','after_attacked','own_unit_moved','enemy_unit_moved','on_kill','on_attacked','on_damaged','on_stack_gained','after_attack','after_move','after_action','own_unit_died','enemy_unit_died','on_attack','own_unit_entered','enemy_unit_entered','own_unit_attacked_hq','enemy_unit_attacked_hq','own_unit_became_veteran','enemy_unit_became_veteran','on_veteran','own_unit_attacked','enemy_unit_attacked','own_unit_retreated','enemy_unit_retreated','own_unit_returned','enemy_unit_returned','on_leave','own_counter_triggered','any_counter_triggered','unit_attack_changed','own_counter_returned','own_kredit_slot_gained','own_accident_resolved','enemy_kredit_slot_gained'];
 const keywordAura=a=>a.premise?.test==='unit_keyword'&&a.premise.target==='self'&&a.effects.every(e=>e.op==='modify_stats'&&e.target==='self'&&e.health_delta===0&&Number.isInteger(e.attack_delta));
 const positionQuery=q=>q.test==='unit_state'&&q.target==='self'&&['in_front','in_support'].includes(q.state);
 const triggerUnitEvents=['own_unit_deployed','next_own_unit_deployed','enemy_unit_deployed','after_attacked','own_unit_moved','enemy_unit_moved','on_kill','on_attacked','on_damaged','on_stack_gained','after_attack','after_move','after_action','on_attack','own_unit_entered','enemy_unit_entered','own_unit_attacked_hq','enemy_unit_attacked_hq','own_unit_became_veteran','enemy_unit_became_veteran','on_veteran','own_unit_attacked','enemy_unit_attacked','own_unit_retreated','enemy_unit_retreated','own_unit_returned','enemy_unit_returned','on_leave','unit_attack_changed'];
@@ -272,13 +274,41 @@ function extendedSemantics(a,body){
  if(a.target?.include_hq&&leaves(a.effects).some(e=>['chosen','adjacent_to_chosen','chosen_and_adjacent'].includes(e.target)&&!['damage','heal','modify_incoming_damage','grant_order_target_reward'].includes(e.op)))bad('总部目标仅允许伤害或治疗。');
 }
 const effectCount=a=>walkEffects(a.effects).reduce((n,e)=>n+1+(e.on_kill_summon?1:0)+(e.op==='grant_ability'?e.ability.effects.length:0)+(e.grant_abilities??[]).reduce((m,g)=>m+g.effects.length,0),0);
+// "summoned" needs a summon (or breach) before it in its own list or an enclosing one; elsewhere any summon in the ability.
+function summonBefore(effects, effect) {
+  const search = list => {
+    let seen = false;
+    for (const other of list) {
+      if (other === effect) return seen ? 1 : 0;
+      if (['summon','breach'].includes(other.op)) seen = true;
+      if (zeroBranches(other)) for (const branch of other.at_zero) { const found = search(branch.effects); if (found >= 0) return found === 1 || seen ? 1 : 0; }
+    }
+    return -1;
+  };
+  const found = search(effects);
+  return found === 1 || found < 0 && effects.some(e => ['summon','breach'].includes(e.op));
+}
+// 0.18.0: level style needs a level; rampage is for units and names a defined token.
+function identitySemantics(body) {
+  if (body.level_style !== undefined && body.level === undefined) fail('SEMANTIC_VALIDATION_FAILED','等级样式需要填写等级。');
+  for (const item of [body, ...(body.tokens ?? [])]) {
+    if (item !== body && item.level_style !== undefined && item.level === undefined) fail('SEMANTIC_VALIDATION_FAILED','等级样式需要填写等级。');
+    const r = item.rampage;
+    if (!r) continue;
+    if ((item.kind ?? 'unit') !== 'unit') fail('SEMANTIC_VALIDATION_FAILED','失控行为只用于单位。');
+    if (((r.action ?? 'attack') === 'strike_supports') !== (r.amount !== undefined)) fail('SEMANTIC_VALIDATION_FAILED','只有“伤害双方后援线”需要并且必须填写伤害数值。');
+    if (r.reward_token !== undefined && !(body.tokens ?? []).some(t => t.token_id === r.reward_token)) fail('SEMANTIC_VALIDATION_FAILED','失控奖励须引用已定义的衍生卡。');
+  }
+}
 const semantics = (definition, template = false, allowEmptyOrder = false, tokenBody = false, allowUnusedTokens = false) => {
   const abilities = template ? definition : definition.abilities;
   if (abilities.length > 8 || abilities.reduce((sum, a) => sum + effectCount(a), 0) > 24) fail('RULE_BUDGET_EXCEEDED', '展开后最多 8 个能力、24 条操作。');
   let chosen = false; const usedTokens = new Set(definition?.veteran?[definition.veteran.token_id]:[]);
+  if (!template) identitySemantics(definition);
+  if (!template && definition.rampage?.reward_token !== undefined) usedTokens.add(definition.rampage.reward_token);
   for (const [ai, ability] of abilities.entries()) {
     if(!template&&definition.kind==='hq'){
-      if(!['while_active','own_turn_start','own_turn_end','opponent_turn_start','opponent_turn_end','own_unit_deployed','enemy_unit_deployed','own_order_played','enemy_order_played','own_card_played','enemy_card_played','own_counter_triggered','own_counter_returned','own_kredit_slot_gained','enemy_kredit_slot_gained','own_unit_died','enemy_unit_died','on_attack','own_unit_entered','enemy_unit_entered','own_unit_attacked_hq','enemy_unit_attacked_hq','own_unit_became_veteran','enemy_unit_became_veteran','on_veteran','own_unit_attacked','enemy_unit_attacked','own_unit_retreated','enemy_unit_retreated','own_unit_returned','enemy_unit_returned','on_leave'].includes(ability.trigger))fail('SEMANTIC_VALIDATION_FAILED','总部支持驻场、回合、部署、指令和阵亡事件。');
+      if(!['while_active','own_turn_start','own_turn_end','opponent_turn_start','opponent_turn_end','own_unit_deployed','enemy_unit_deployed','own_order_played','enemy_order_played','own_card_played','enemy_card_played','own_counter_triggered','own_counter_returned','own_kredit_slot_gained','own_accident_resolved','enemy_kredit_slot_gained','own_unit_died','enemy_unit_died','on_attack','own_unit_entered','enemy_unit_entered','own_unit_attacked_hq','enemy_unit_attacked_hq','own_unit_became_veteran','enemy_unit_became_veteran','on_veteran','own_unit_attacked','enemy_unit_attacked','own_unit_retreated','enemy_unit_retreated','own_unit_returned','enemy_unit_returned','on_leave'].includes(ability.trigger))fail('SEMANTIC_VALIDATION_FAILED','总部支持驻场、回合、部署、指令和阵亡事件。');
       if(ability.target&&(ability.target.timing??'deploy')!=='trigger')fail('SEMANTIC_VALIDATION_FAILED','总部效果的目标需要触发时选择。');
     }
 
@@ -306,7 +336,16 @@ const semantics = (definition, template = false, allowEmptyOrder = false, tokenB
       if (effect.op === 'modify_operation_cost' && effect.cost_delta === 0) fail('SEMANTIC_VALIDATION_FAILED', '行动费用修改不能为零。');
       if (effect.op === 'modify_kredit_slots' && effect.amount === 0) fail('SEMANTIC_VALIDATION_FAILED', '资源槽变化不能为零。');
       if (effect.op === 'fight' && (effect.source ?? 'self') === 'self' && (['on_death','on_reveal'].includes(ability.trigger) || (!template && definition.kind !== 'unit'))) fail('SEMANTIC_VALIDATION_FAILED','战斗效果需要仍在场的来源单位。');
-      if ([effect.target, effect.source].includes('summoned') && !(ability.effects.indexOf(effect) < 0 ? ability.effects : ability.effects.slice(0, ability.effects.indexOf(effect))).some(e => e.op === 'summon')) fail('SEMANTIC_VALIDATION_FAILED','“刚召唤的单位”需要同一能力中先召唤。');
+      if (effect.op === 'modify_player_counter') {
+        if (effect.amount === 0) fail('SEMANTIC_VALIDATION_FAILED','计数器变化不能为零。');
+        for (const branch of effect.at_zero ?? []) {
+          if (branch.premise) validatePremise(branch.premise);
+          if (walkEffects(branch.effects).some(zeroBranches)) fail('SEMANTIC_VALIDATION_FAILED','归零分支里不能再写归零效果。');
+        }
+      }
+      if (effect.op === 'breach' && (effect.token_id === undefined) === (effect.pool === undefined)) fail('SEMANTIC_VALIDATION_FAILED','收容失效需要且只能填写 token_id 或 pool 之一。');
+      if (effect.op === 'modify_hand_cost' && effect.min_cost !== undefined && !((effect.cost_delta ?? 0) < 0)) fail('SEMANTIC_VALIDATION_FAILED','最低费用只用于减费。');
+      if ([effect.target, effect.source].includes('summoned') && !summonBefore(ability.effects, effect)) fail('SEMANTIC_VALIDATION_FAILED','“刚召唤的单位”需要同一能力中先召唤。');
       if (effect.op === 'redirect_attack' && (effectTrigger !== 'on_reveal' || (!template && !counterAll(definition,['enemy_hq_attacked','enemy_unit_attacked'])))) fail('SEMANTIC_VALIDATION_FAILED','改变攻击对象仅用于攻击反制。');
       if (['swap_position','grant_action','move_unit'].includes(effect.op) && (effect.with === 'self' || effect.target === 'self') && (['on_death','on_reveal'].includes(ability.trigger) || (!template && definition.kind !== 'unit'))) fail('SEMANTIC_VALIDATION_FAILED','换位或行动需要仍在场的来源单位。');
       if (effect.op === 'grant_action' && effect.action === 'attack' && effect.attack_target === undefined) fail('SEMANTIC_VALIDATION_FAILED','授予攻击需要指定攻击对象。');
@@ -315,7 +354,7 @@ const semantics = (definition, template = false, allowEmptyOrder = false, tokenB
       if (effect.op === 'summon' && (effect.token_id === undefined) === (effect.token_ids === undefined)) fail('SEMANTIC_VALIDATION_FAILED','召唤需要且只能填写 token_id 或 token_ids 之一。');
       if (effect.op === 'fight' && effect.target === 'chosen' && (ability.target || !template) && (ability.target ?? definition.play_target)?.side !== 'enemy') fail('SEMANTIC_VALIDATION_FAILED','战斗目标必须是敌方单位。');
       if (['search_deck','summon_from_deck'].includes(effect.op)) { plainText(effect.card_name, `/abilities/${ai}/effects/${ei}/card_name`); if (!effect.card_name.trim() || effect.card_name !== effect.card_name.trim()) fail('SEMANTIC_VALIDATION_FAILED', '检索卡牌名称不能为空或带首尾空格。'); }
-      if (['summon','create_card','transform','liberate'].includes(effect.op) && effect.token_id !== undefined) usedTokens.add(effect.token_id);
+      if (['summon','create_card','transform','liberate','breach'].includes(effect.op) && effect.token_id !== undefined) usedTokens.add(effect.token_id);
       if(effect.on_kill_summon)usedTokens.add(effect.on_kill_summon);
       for(const id of effect.token_ids??[])usedTokens.add(id);
     }
@@ -340,7 +379,7 @@ const semantics = (definition, template = false, allowEmptyOrder = false, tokenB
   }
   for (const refs of [usedTokens,...edges.values()]) for (const id of refs) if (!tokens.has(id)) fail('SEMANTIC_VALIDATION_FAILED', '召唤引用了不存在的衍生模板。');
   for(const body of [definition,...definition.tokens])for(const a of body.abilities||[])for(const e of leaves(a.effects))if(e.op==='summon'&&(e.token_ids??[]).some(id=>(definition.tokens.find(t=>t.token_id===id)?.kind||'unit')!=='unit'))fail('SEMANTIC_VALIDATION_FAILED','只能直接召唤单位；指令和反制请生成到手牌。');
-  for(const body of [definition,...definition.tokens])for(const a of body.abilities||[])for(const e of leaves(a.effects))if(['summon','transform','liberate'].includes(e.op)&&(definition.tokens.find(t=>t.token_id===e.token_id)?.kind||'unit')!=='unit')fail('SEMANTIC_VALIDATION_FAILED','只能直接召唤衍生单位；指令和反制请使用 create_card 加入手牌。');
+  for(const body of [definition,...definition.tokens])for(const a of body.abilities||[])for(const e of leaves(a.effects))if(['summon','transform','liberate','breach'].includes(e.op)&&e.token_id!==undefined&&(definition.tokens.find(t=>t.token_id===e.token_id)?.kind||'unit')!=='unit')fail('SEMANTIC_VALIDATION_FAILED','只能直接召唤衍生单位；指令和反制请使用 create_card 加入手牌。');
   for(const body of [definition,...definition.tokens])for(const a of body.abilities||[])for(const e of leaves(a.effects))if(e.on_kill_summon&&(definition.tokens.find(t=>t.token_id===e.on_kill_summon)?.kind||'unit')!=='unit')fail('SEMANTIC_VALIDATION_FAILED','击杀后只能召唤衍生单位。');
   const reachable = new Set(usedTokens), pending=[...usedTokens];
   while(pending.length) for(const id of edges.get(pending.pop())||[]) if(!reachable.has(id)){reachable.add(id);pending.push(id);}
@@ -607,7 +646,7 @@ export function compileCard(input, registry, {allowEmptyOrder = false, allowUnus
 }
 const bonusText=(bonuses,keyword)=>bonuses.map(b=>`对${b.filter.keyword_id?'有'+(keyword(b.filter.keyword_id)?.name??b.filter.keyword_id)+'的':''}${b.filter.card_name?'【'+b.filter.card_name+'】':b.filter.name_contains?'名称含【'+b.filter.name_contains+'】的':''}${b.filter.faction_id?'指定阵营':''}${unitClassText(b.filter.unit_classes??[])}伤害+${b.amount}`).join('，');
 const targets = {summoned:'刚召唤的单位',all_other_friendly_units:'其他友方单位',self_and_trigger:'自身与触发单位',trigger_and_adjacent:'触发单位及其相邻单位',adjacent_to_trigger:'触发单位的相邻单位',random_enemy_target:'随机敌方目标',random_friendly_target:'随机友方目标',attack_target:'攻击目标',all_units:'双方所有单位',creator:'生成本卡的单位',chosen_and_adjacent:'所选单位及其左右相邻单位',adjacent_to_self:'自身左右相邻单位',adjacent_to_chosen:'所选单位左右相邻单位',trigger_unit: '触发单位', self: '自身', chosen: '选定单位', own_hq: '己方总部', enemy_hq: '敌方总部', all_friendly_units: '所有友方单位', all_enemy_units: '所有敌方单位', random_friendly_unit: '随机一个友方单位', random_enemy_unit: '随机一个敌方单位'};
-const triggers = {own_counter_returned:'己方伏置的反制未触发、返回手牌时',own_kredit_slot_gained:'己方因效果获得资源槽后',enemy_kredit_slot_gained:'敌方因效果获得资源槽后',own_counter_triggered:"己方反制结算后",any_counter_triggered:"任意一方反制结算后",unit_attack_changed:"单位攻击力变化时",on_activate:"主动",own_card_played:'己方打出卡牌后',enemy_card_played:'敌方打出卡牌后',on_keyword_lost:'失去词条时',on_kill:'消灭敌方单位后',after_attacked:'受到攻击后',own_unit_moved:'友方单位移动到前线后',enemy_unit_moved:'敌方单位移动到前线后',when_condition:"满足条件时",when_condition:'满足条件时',own_unit_attacked:'友方单位攻击后',enemy_unit_attacked:'敌方单位攻击后',own_unit_retreated:'友方单位撤退后',enemy_unit_retreated:'敌方单位撤退后',own_unit_returned:'友方单位回手后',enemy_unit_returned:'敌方单位回手后',on_leave:'离场时',on_veteran:'升为老兵时',own_unit_became_veteran:'友方单位升为老兵时',enemy_unit_became_veteran:'敌方单位升为老兵时','on_attack':'主动攻击时','own_unit_entered':'友方单位入场时','enemy_unit_entered':'敌方单位入场时','own_unit_attacked_hq':'友方单位攻击敌方总部后','enemy_unit_attacked_hq':'敌方单位攻击己方总部后',next_own_unit_deployed:"下一次己方部署单位后",after_attack:"主动攻击完成后",after_move:"移动完成后",after_action:"主动行动完成后",own_unit_died:"友方单位阵亡时",enemy_unit_died:"敌方单位阵亡时",on_stack_gained:'获得层数后',"own_unit_deployed":"己方部署其他单位后","enemy_unit_deployed":"敌方部署单位后","own_order_played":"己方指令结算后","enemy_order_played":"敌方指令结算后","on_attacked":"受到主动攻击时","on_damaged":"受到伤害后","next_own_turn_start":"己方下回合开始","next_opponent_turn_start":"敌方下回合开始","next_own_order_played":"下一张己方指令结算后",while_active:'在场期间',opponent_turn_start:'对方回合开始',opponent_turn_end:'对方回合结束',on_summon:'被召唤时',on_reveal: '触发时', on_play: '登场', own_turn_start: '己方回合开始', own_turn_end: '己方回合结束', on_death: '阵亡'};
+const triggers = {own_accident_resolved:'己方记录事故成果时',own_counter_returned:'己方伏置的反制未触发、返回手牌时',own_kredit_slot_gained:'己方因效果获得资源槽后',enemy_kredit_slot_gained:'敌方因效果获得资源槽后',own_counter_triggered:"己方反制结算后",any_counter_triggered:"任意一方反制结算后",unit_attack_changed:"单位攻击力变化时",on_activate:"主动",own_card_played:'己方打出卡牌后',enemy_card_played:'敌方打出卡牌后',on_keyword_lost:'失去词条时',on_kill:'消灭敌方单位后',after_attacked:'受到攻击后',own_unit_moved:'友方单位移动到前线后',enemy_unit_moved:'敌方单位移动到前线后',when_condition:"满足条件时",when_condition:'满足条件时',own_unit_attacked:'友方单位攻击后',enemy_unit_attacked:'敌方单位攻击后',own_unit_retreated:'友方单位撤退后',enemy_unit_retreated:'敌方单位撤退后',own_unit_returned:'友方单位回手后',enemy_unit_returned:'敌方单位回手后',on_leave:'离场时',on_veteran:'升为老兵时',own_unit_became_veteran:'友方单位升为老兵时',enemy_unit_became_veteran:'敌方单位升为老兵时','on_attack':'主动攻击时','own_unit_entered':'友方单位入场时','enemy_unit_entered':'敌方单位入场时','own_unit_attacked_hq':'友方单位攻击敌方总部后','enemy_unit_attacked_hq':'敌方单位攻击己方总部后',next_own_unit_deployed:"下一次己方部署单位后",after_attack:"主动攻击完成后",after_move:"移动完成后",after_action:"主动行动完成后",own_unit_died:"友方单位阵亡时",enemy_unit_died:"敌方单位阵亡时",on_stack_gained:'获得层数后',"own_unit_deployed":"己方部署其他单位后","enemy_unit_deployed":"敌方部署单位后","own_order_played":"己方指令结算后","enemy_order_played":"敌方指令结算后","on_attacked":"受到主动攻击时","on_damaged":"受到伤害后","next_own_turn_start":"己方下回合开始","next_opponent_turn_start":"敌方下回合开始","next_own_order_played":"下一张己方指令结算后",while_active:'在场期间',opponent_turn_start:'对方回合开始',opponent_turn_end:'对方回合结束',on_summon:'被召唤时',on_reveal: '触发时', on_play: '登场', own_turn_start: '己方回合开始', own_turn_end: '己方回合结束', on_death: '阵亡'};
 const sinNames={wrath:'暴怒',lust:'色欲',sloth:'怠惰',gluttony:'暴食',gloom:'忧郁',pride:'傲慢',envy:'嫉妒'};
 const drawClassNames={infantry:'步兵',tank:'坦克',artillery:'炮兵',fighter:'战斗机',bomber:'轰炸机'};
 function drawFilterText(f={}){
@@ -628,12 +667,25 @@ const delta = n => n?.max_unit_stat?`+${maxUnitStatText(n)}`: n?.count_units?`+$
 const selectorText = s => `${s.side==='any'?'任意一方':s.side==='enemy'?'敌方':'友方'}${({any:'',front:'前线',support:'后援线'})[s.row]}${s.faction_id?'指定阵营的':''}${unitClassText(s.unit_classes)}${s.include_hq?'或总部':''}`;
 const kindNames={unit:'单位',order:'指令',counter:'反制',field:'场地'};
 // Hand-card filter of modify_hand_cost / modify_play_cost: name, class or kind, faction and keywords.
-export const handFilterText=(f,keyword,noun='')=>`${f.name_contains!==undefined?`名称含【${f.name_contains}】的`:f.card_name!==undefined?`【${f.card_name}】`:''}${f.unit_class?unitClassText([f.unit_class]):kindNames[f.kind]??noun}${f.faction_id?'（指定阵营）':''}${f.keyword_id?`（有${keyword(f.keyword_id)?.name??f.keyword_id}的）`:''}${f.without_keyword?`（没有${keyword(f.without_keyword)?.name??f.without_keyword}的）`:''}`;
+export const handFilterText=(f,keyword,noun='')=>`${f.prefix!==undefined?prefixText(f.prefix):''}${f.name_contains!==undefined?`名称含【${f.name_contains}】的`:f.card_name!==undefined?`【${f.card_name}】`:''}${f.unit_class?unitClassText([f.unit_class]):kindNames[f.kind]??noun}${f.faction_id?'（指定阵营）':''}${f.keyword_id?`（有${keyword(f.keyword_id)?.name??f.keyword_id}的）`:''}${f.without_keyword?`（没有${keyword(f.without_keyword)?.name??f.without_keyword}的）`:''}`;
+// 0.18.0 rules text for breach and a card's rampage.
+const levelNames={roman:['I','II','III','IV','V'],risk:['ZAYIN','TETH','HE','WAW','ALEPH']};
+export const levelLabel=d=>d.level===undefined?'':(levelNames[d.level_style??'roman']??levelNames.roman)[Math.min(5,Math.max(1,d.level))-1];
+const tokenName=(def,id)=>def.tokens?.find(t=>t.token_id===id)?.name??id;
+function breachText(e,def){
+  const what=e.token_id!==undefined?`定向召唤【${tokenName(def,e.token_id)}】`:`从${e.pool.player==='both'?'双方':'己方'}起始牌组随机召唤一个${e.pool.filter.prefix!==undefined?prefixText(e.pool.filter.prefix):''}${drawFilterText({...e.pool.filter,prefix:undefined})}单位`;
+  return `${(e.player??'owner')==='owner'?'':'使敌方'}引发收容失效：${what}（落点阵线上不带「${e.spare_prefix??'异想体'}」前缀的单位全部消灭，召唤的单位失控）`;
+}
+export function rampageText(d){
+  const r=d.rampage,whom=r.target==='lowest_health'?'范围内当前防御最低':'范围内攻击力最高';
+  const act={attack:`攻击${whom}的单位`,halve_health:`使${whom}的单位当前防御减半（向上取整，最低1）`,strike_supports:`在前线时对双方后援线攻击力最高的单位各造成${r.amount}点伤害，否则攻击${whom}的单位`}[r.action??'attack'];
+  return '失控时：'+act+(r.reward_token!==undefined?`；失控时被消灭，击杀方获得【${tokenName(d,r.reward_token)}】`:'');
+}
 export const handCostText=(e,keyword)=>{
   const duration={hand:'留在手牌期间',end_of_turn:'本回合',match:'永久'}[e.duration], f=e.filter??{};
-  const change=e.cost_set!==undefined?`费用变为${e.cost_set}`:`费用${e.cost_delta>0?'+':''}${e.cost_delta}（最低0）`;
+  const change=e.cost_set!==undefined?`费用变为${e.cost_set}`:`费用${e.cost_delta>0?'+':''}${e.cost_delta}（最低${e.min_cost??0}）`;
   if(e.selection==='event_card')return `${duration}，这张返回手牌的${handFilterText(f,keyword,'牌')}${change}`;
-  const described=f.kind!==undefined||f.unit_class!==undefined||f.card_name!==undefined||f.name_contains!==undefined;
+  const described=f.kind!==undefined||f.unit_class!==undefined||f.card_name!==undefined||f.name_contains!==undefined||f.prefix!==undefined;
   return `${duration}，${{chosen:'选择一张',random:'随机一张',all:'所有',self:'本卡这张',drawn:'本组刚抽到的'}[e.selection]}${described?'己方手牌中的'+handFilterText(f,keyword):'己方手牌'+handFilterText(f,keyword)}${change}`;
 };
 export function rulesText(def) {
@@ -646,6 +698,7 @@ export function rulesText(def) {
   if(def.cost_reduction)lines.unshift(def.cost_reduction.per_draw?`在手牌中每抽一张牌，本卡费用减少${def.cost_reduction.amount}（最低0）。`:`本卡费用减少${unitCountText(def.cost_reduction.per_unit)}×${def.cost_reduction.amount}（最低0，出牌前计算）。`);
   if (def.kind === 'counter') lines.unshift(`伏置：${counterTriggers(def).map(t=>t==='unit_attack_changed'&&def.counter_filter?attackChangeText(def.counter_filter,true):counterNames[t]).join('或')}触发一次，触发时扣费；下次己方回合开始未触发则返回手牌。`);
   if(def.damage_bonuses?.length)lines.push('效果伤害：'+bonusText(def.damage_bonuses,keyword)+'。');
+  if(def.rampage)lines.push(rampageText(def));
   const effect = (e, ability) => {
     const selector = ability.target ?? def.play_target;
     if(e.op==='select_units'&&e.random)return `随机选择${e.max}个${e.side==='ally'?'友方':e.side==='enemy'?'敌方':''}${e.unit_filter?.name_contains?`【${e.unit_filter.name_contains}】`:''}单位`;
@@ -664,7 +717,10 @@ export function rulesText(def) {
       case 'if_killed': return `${e.per_unit?'本次伤害每消灭一个单位，':'若刚才的伤害消灭单位，'}${rulesText({...def,keywords:[],abilities:[{...ability,effects:e.effects}]}).split('：').slice(1).join('：')}`;
       case 'schedule': return `${e.lifetime==='turn'?'本回合，':''}${['next_own_turn_start','next_opponent_turn_start'].includes(e.trigger)?(e.repeat==='each_turn'?'每个':'')+(e.trigger==='next_own_turn_start'?'己方':'敌方')+(e.repeat==='each_turn'?'回合开始':`后续第${e.after_turns??1}回合开始`):(e.repeat==='each_event'?'每次':'下一次')+({next_own_unit_deployed:'己方部署单位后',next_own_unit_entered:'友方单位入场时',next_own_unit_attacked_hq:'友方单位攻击敌方总部后',next_own_order_played:'己方指令结算后'})[e.trigger]}：${rulesText({...def,keywords:[],abilities:[{...ability,effects:e.effects}]}).split('：').slice(1).join('：')}${e.times?`（共${e.times}次）`:''}${e.once_per_card?'（每张卡本局一次）':''}`;
       case 'become_trigger_unit': return '变为被消灭单位的复制'+(e.inherit==='permanent'?'（保留自身永久强化）':'');
-      case 'transform': return `将${target}进化为【${def.tokens.find(t=>t.token_id===e.token_id)?.name??e.token_id}】${e.inherit==='permanent'?'（继承永久强化）':''}`;
+      case 'transform': return `将${target}进化为【${def.tokens.find(t=>t.token_id===e.token_id)?.name??e.token_id}】${e.inherit==='permanent'?'（继承永久强化）':''}${e.keep_state?'（保留已受伤害和本回合行动）':''}`;
+      case 'modify_player_counter': return `${e.player==='owner'?'己方':'敌方'}「${e.counter}」计数器${e.amount>0?'+':''}${e.amount}${e.initial!==undefined?'（初始'+e.initial+'）':''}${e.at_zero?'；因此归零时：'+e.at_zero.map(b=>(b.premise?'若'+premiseText(b.premise)+'，':'')+rulesText({...def,keywords:[],rampage:undefined,abilities:[{...ability,premise:undefined,effects:b.effects}]}).split('：').slice(1).join('：')).join('；否则'):''}`;
+      case 'set_player_counter': return `${e.player==='owner'?'己方':'敌方'}「${e.counter}」计数器设为${e.amount}`;
+      case 'breach': return breachText(e,def);
       case 'prepare_counter': return `使敌方下一张指令无效${e.duration==='battle'?'（自身在场期间）':e.duration==='end_of_turn'?'（本回合）':''}`;
       case 'if_drawn': return `若本组抽到的牌${e.match==='all'?'全部':'至少一张'}为${e.parity==='even'?'偶':'奇'}数费用，${rulesText({...def,keywords:[],abilities:[{...ability,effects:e.effects}]}).split('：').slice(1).join('：')}`;
       case 'gain_kredits': return `获得 ${e.amount} 点本回合资源（${e.allow_overflow?'可超过资源槽':'不超过资源槽'}）`;

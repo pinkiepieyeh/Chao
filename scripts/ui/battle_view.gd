@@ -516,6 +516,7 @@ func _build() -> void:
 	_small_button("⚙", Rect2(1340, 29, 51, 43), func(): menu_requested.emit(),"top_right")
 	_small_button("☰", Rect2(49, 152, 43, 37), func(): history_requested.emit(),"top_left")
 	_credits(1 - me, Rect2(46, 36, 215, 108), str(state.players[1-me].get("commander_name","训练 AI" if solo else "对方指挥官")))
+	_player_counters(1 - me, Rect2(46, 200, 215, 100), "top_left")
 	_enemy_hand()
 	_hq(1 - me, false)
 	_hq(me, true)
@@ -537,6 +538,7 @@ func _build() -> void:
 	_place(end, Rect2(1215, 566, 180, 61),"right")
 	var own: Dictionary = state.players[me]
 	_credits(me, Rect2(46, 780, 215, 108), str(state.players[me].get("commander_name",commander)))
+	_player_counters(me, Rect2(46, 668, 215, 100), "bottom_left")
 	var pile:Control = _take_prop("deck")
 	pile.kind = "deck"
 	pile.name = "DeckCounter"
@@ -630,6 +632,28 @@ func _credits(owner: int, rect: Rect2, player_name: String) -> void:
 	credits.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_place(credits, rect,"bottom_left" if owner==me else "top_left")
 
+## 0.18.0: the 逆卡巴拉 counter panel beside a player's commander points; other named counters on its last line.
+## Shown once the player has any named counter (carrying 「光之种」 starts it at 3).
+func _player_counters(owner: int, rect: Rect2, anchor: String) -> void:
+	var named: Dictionary = state.players[owner].get("named_counters", {})
+	if named.is_empty(): return
+	var main_name: String = DeckRules.QLIPHOTH if named.has(DeckRules.QLIPHOTH) else str(named.keys()[0])
+	var others := PackedStringArray()
+	var keys: Array = named.keys()
+	keys.sort()
+	for key in keys:
+		if key != main_name: others.append("%s %d" % [key, int(named[key].get("value", 0))])
+	var panel := Prop.new()
+	panel.kind = "counters"
+	panel.friendly = owner == me
+	panel.value = int(named[main_name].get("value", 0))
+	panel.maximum = int(named[main_name].get("initial", 0))
+	panel.active = state.get("accidents", []).any(func(a): return a.get("open", false) and int(a.get("owner", -1)) == owner and not a.get("uids", []).is_empty())
+	panel.title = main_name + "\n" + "  ".join(others)
+	panel.tooltip_text = "%s计数器 %d（初始 %d）%s%s" % [main_name, panel.value, panel.maximum, "\n收容失效进行中：失控单位全部离场后恢复" if panel.active else "", ("\n" + "\n".join(others)) if not others.is_empty() else ""]
+	panel.mouse_filter = Control.MOUSE_FILTER_PASS
+	_place(panel, rect, anchor)
+
 func _hq(owner: int, friendly: bool) -> void:
 	var y := OWN_SUPPORT_Y if friendly else ENEMY_SUPPORT_Y
 	var player: Dictionary = state.players[owner]
@@ -705,6 +729,7 @@ func _units(row: String, owner: int, y: float) -> void:
 			face.field_effects.append({"id":"active","mark":"主","label":"主动能力（长按或右键查看并发动）"})
 		if unit.get("liberated",false): face.field_effects.append({"id":"liberated","mark":"解","label":"解放"})
 		if unit.get("is_veteran",false): face.field_effects.append({"id":"veteran","mark":"★","label":"老兵"})
+		if unit.get("rampant",false): face.field_effects.push_front({"id":"rampant","mark":"失","label":"失控：控制者不能操作；每个回合结束时自动前进并攻击；双方都可以攻击它"})
 		face.drag_payload.clear()
 		face.art_id = str(unit.card.get("art_id", "")) if str(unit.get("token_id", "")).is_empty() or unit.card.has("generated_origin") else str(unit.card.get("token_art_ids", {}).get(unit.token_id, ""))
 		face.use_tooltip = false

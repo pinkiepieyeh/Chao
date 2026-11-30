@@ -3,10 +3,10 @@ const {execFileSync} = require('node:child_process');
 const {join} = require('node:path');
 const os = require('node:os');
 
-// Card packs and their art since 0.10; single cards stay readable for pull requests opened earlier.
-const ALLOWED = /^submissions\/inbox\/(pack-[0-9a-f]{12}\.pack\.json|pack-[0-9a-f]{12}-[0-9a-f]{12}\.png|card-[0-9a-f]{12}\.(card\.json|png))$/;
-// A full pack is 20 cards, 20 pieces of art and the pack file itself.
-const MAX_FILES = 45;
+// Card packs and their art since 0.10, custom effects (effect-<sha256>.json) since 0.18; single cards stay readable for pull requests opened earlier.
+const ALLOWED = /^submissions\/inbox\/(pack-[0-9a-f]{12}\.pack\.json|pack-[0-9a-f]{12}-[0-9a-f]{12}\.png|effect-[0-9a-f]{64}\.json|card-[0-9a-f]{12}\.(card\.json|png))$/;
+// A full pack is 20 cards, 20 pieces of art, up to 24 effects and the pack file itself.
+const MAX_FILES = 70;
 const MAX_BYTES = 2 * 1024 * 1024;
 const fence = text => '```text\n' + String(text).replaceAll('```', "'''") + '\n```';
 
@@ -49,7 +49,7 @@ module.exports = async ({github, context, core}) => {
     }
     const target = join(directory, file.filename.split('/').pop());
     writeFileSync(target, Buffer.from(data.content, 'base64'));
-    // Art goes to the validator too, so a PNG that belongs to no card in the pack is rejected.
+    // Art and effects go to the validator too, so a file that belongs to no card in the pack is rejected.
     cards.push(target);
   }
   if (!cards.some(path => path.endsWith('.pack.json') || path.endsWith('.card.json'))) errors.push('没有找到 pack-*.pack.json 卡包文件。');

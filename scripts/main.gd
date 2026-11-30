@@ -121,8 +121,8 @@ var settings_tab := "display"
 var library_curve: Control
 var toast: PanelContainer
 var _page_anim: Tween
-const PAGE_NAMES={"home":"指挥中心","network":"对战","library":"卡库与构筑","workshop":"创作工坊","keywords":"词条图鉴","profile":"个人档案","statistics":"战局分析","settings":"设置"}
-const PAGE_EN={"home":"TERMINAL","network":"BATTLE","library":"LIBRARY","workshop":"WORKSHOP","keywords":"CODEX","profile":"PROFILE","statistics":"ANALYSIS","settings":"SETTINGS"}
+const PAGE_NAMES={"gacha":"抽卡","home":"指挥中心","network":"对战","library":"卡库与构筑","workshop":"创作工坊","keywords":"词条图鉴","profile":"个人档案","statistics":"战局分析","settings":"设置"}
+const PAGE_EN={"gacha":"PACKS","home":"TERMINAL","network":"BATTLE","library":"LIBRARY","workshop":"WORKSHOP","keywords":"CODEX","profile":"PROFILE","statistics":"ANALYSIS","settings":"SETTINGS"}
 ## Pale board behind secondary pages, header titles and the bottom tab bar of the terminal-style shell.
 var board: TerminalBoard
 var page_title_en: Label
@@ -379,6 +379,7 @@ func _render() -> void:
 		"home": _home()
 		"workshop": _workshop()
 		"library": _library()
+		"gacha": _gacha()
 		"keywords": _keywords()
 		"network": _network_lobby()
 		"battle": _battle()
@@ -388,6 +389,16 @@ func _render() -> void:
 			hub.set_script(HubScript)
 			content.add_child(hub)
 			hub.setup(self, store, page == "statistics")
+
+## 0.18.0 抽卡: unlimited packs of five; drawn cards keep their best foil finish in FoilCollection.
+func _gacha() -> void:
+	var view := GachaView.new()
+	view.name = "Gacha"
+	view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	view.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	view.custom_minimum_size = Vector2(0, 520)
+	content.add_child(view)
+	view.setup(store)
 
 func _home() -> void:
 	# The character fills the left of the screen (the player may drag and resize it); the menu board stands on the
@@ -448,7 +459,7 @@ func _home() -> void:
 		if event is InputEventMouseButton and event.pressed and (ClientUpdate.newer() or ClientUpdate.live2d_missing() or ClientUpdate.live2d_ready):settings_tab="about";_navigate("settings"))
 
 	var smalls:=_hbox(hud,10);smalls.anchor_top=1.0;smalls.anchor_bottom=1.0;smalls.offset_top=-66;smalls.offset_bottom=0
-	for item in [["emotes","EMOTE","表情轮盘","light",_emote_dialog],["scene","SCENE",str(BattleSceneCatalog.preset().name),"light",_scene_dialog],["skin","SKIN","更换角色","dark",_character_dialog]]:
+	for item in [["gacha","PACKS","抽卡","light",func():_navigate("gacha")],["emotes","EMOTE","表情轮盘","light",_emote_dialog],["scene","SCENE",str(BattleSceneCatalog.preset().name),"light",_scene_dialog],["skin","SKIN","更换角色","dark",_character_dialog]]:
 		var small:=HomeTile.new();small.name="Home_"+item[0];small.en=item[1];small.zh=item[2];small.kind=item[3];small.compact=true;small.title_size=26
 		small.custom_minimum_size=Vector2(156,62);small.pressed.connect(item[4]);smalls.add_child(small)
 
@@ -752,13 +763,14 @@ func _import_pack(path: String) -> void:
 		return
 	var imported:=0
 	var failed:=PackedStringArray()
+	var effects:=CardEffectCache.import_beside(path)
 	for entry in parsed.value.cards:
 		if not entry is Dictionary or not entry.get("definition") is Dictionary:continue
 		var made:Dictionary=await store.create_draft(entry.definition)
 		var saved:Dictionary=await store.confirm_draft(made.draft) if made.get("ok",false) else made
 		if saved.get("ok",false):imported+=1
 		else:failed.append("%s：%s" % [str(entry.definition.get("name","?")),str(saved.get("error",""))])
-	_notify("已导入 %d 张卡到本地卡库%s。" % [imported,"，%d 张失败：%s" % [failed.size(),"；".join(failed)] if not failed.is_empty() else ""])
+	_notify("已导入 %d 张卡到本地卡库%s%s。" % [imported,"（含 %d 个自定义特效）" % effects if effects>0 else "","，%d 张失败：%s" % [failed.size(),"；".join(failed)] if not failed.is_empty() else ""])
 	_render()
 
 func _report_card_error() -> void:
@@ -2184,6 +2196,14 @@ func _card_details(record: Dictionary) -> void:
 	var faction: Dictionary = store.factions.get(str(definition.get("faction_id", "")), {})
 	if not faction.is_empty(): _detail_tag(tags, str(faction.name), Color.from_string(str(faction.get("color", "")), Color("52634d")).darkened(0.25))
 	if record.has("derived_from"): _detail_tag(tags, "衍生卡", Color("3a3f47"))
+	if definition.has("level"): _detail_tag(tags, "等级 " + CardRuntime.level_label(definition), Color("5a4a1f"))
+	for prefix in definition.get("prefixes", []): _detail_tag(tags, str(prefix), Color("2f4650"))
+	var effects: Variant = definition.get("media", {}).get("effects", {}) if definition.get("media") is Dictionary else {}
+	if effects is Dictionary and not effects.is_empty():
+		var moments := PackedStringArray()
+		for slot in VfxRecipe.SLOTS:
+			if effects.has(slot): moments.append(VfxRecipe.SLOT_NAMES[slot])
+		_detail_tag(tags, "特效：" + "、".join(moments), Color("4a3060"))
 	var row := _hbox(panel, 26)
 	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var left := _vbox(row, 10)

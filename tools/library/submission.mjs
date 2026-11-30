@@ -5,12 +5,15 @@ import {basename, dirname, join} from 'node:path';
 import {hash} from '../../server/src/codec.js';
 import {compileCard} from '../../server/src/validation.js';
 import {requireCardFaction} from '../../server/src/factions.js';
+import {EFFECT_FILE, checkEffectBytes, customEffectIds, effectFileName} from '../../server/src/vfx_recipe.js';
 import {DATA, registry} from './catalog_io.mjs';
 
 export const SUBMISSION_FORMAT = 'chao-card-submission-v1';
 export const PACK_FORMAT = 'chao-card-pack-v1';
 export const MAX_PNG = 2 * 1024 * 1024;
 export const MAX_PACK_CARDS = 20;
+/** Custom effect files (effect-<sha256>.json) one pack may bring. */
+export const MAX_PACK_EFFECTS = 24;
 const CARD_NAME = /^card-[0-9a-f]{12}\.card\.json$/;
 const PACK_NAME = /^pack-([0-9a-f]{12})\.pack\.json$/;
 const MAX_JSON = 65536, MAX_PACK_JSON = 1024 * 1024, MAX_SIDE = 1024;
@@ -73,8 +76,26 @@ function artErrors(artPath) {
   return [];
 }
 
+/**
+ * Custom effects a card uses. Each must already be in data/effects or come with the submission as
+ * effectDir/effect-<id>.json, whose bytes are checked like the game checks them. Returns {errors, effects: [{id, path}]}.
+ * With skipMissing (the plugin's packaged copy has no data/effects), an effect not submitted is assumed to be in the repository.
+ */
+export function effectErrors(definition, effectDir, skipMissing = false) {
+  const errors = [], effects = [];
+  for (const id of customEffectIds(definition)) {
+    if (existsSync(join(DATA, 'effects', `${id}.json`))) continue;
+    const path = effectDir ? join(effectDir, effectFileName(id)) : '';
+    if (!path || !existsSync(path)) { if (!skipMissing) errors.push(`引用的自定义特效 ${id.slice(0, 12)}… 既不在卡库里，也没有随卡包提交 ${effectFileName(id)}。`); continue; }
+    const checked = checkEffectBytes(readFileSync(path), id);
+    if (checked.errors.length) errors.push(...checked.errors.map(message => `${effectFileName(id)}：${message}`));
+    else effects.push({id, path});
+  }
+  return {errors, effects};
+}
+
 /** Every check one card must pass, wherever it was submitted from. */
-export function checkCard(entry, {catalog, source, artPath = null, skipMedia = false}) {
+export function checkCard(entry, {catalog, source, artPath = null, skipMedia = false, effectDir = null}) {
   const errors = [];
   let compiled;
   try { compiled = compileCard(entry.definition, registry(catalog)); } catch (error) { return {errors: [error.message]}; }
@@ -86,8 +107,10 @@ export function checkCard(entry, {catalog, source, artPath = null, skipMedia = f
   if (catalog.cards.some(card => card.definition_hash === compiled.definition_hash && card.card_id !== target?.card_id)) errors.push('卡库里已有完全相同的卡牌。');
   if (target?.definition_hash === compiled.definition_hash && !hasArt) errors.push('这次修改既没有改变卡牌内容，也没有提交新卡面。');
   if (!skipMedia) for (const [kind, id] of mediaIds(compiled.definition)) if (!existsSync(join(DATA, kind, `${id}.bin`))) errors.push(`引用了卡库中不存在的媒体：${id}。`);
+  const effects = effectErrors(compiled.definition, effectDir, skipMedia);
+  errors.push(...effects.errors);
   if (hasArt) errors.push(...artErrors(artPath));
-  return {errors, compiled, target, artPath: hasArt ? artPath : null};
+  return {errors, compiled, target, artPath: hasArt ? artPath : null, effects: effects.effects};
 }
 
 function readJson(path, limit, label) {
@@ -113,7 +136,7 @@ export function checkSubmission(path, catalog, {skipMedia = false} = {}) {
   for (const key of Object.keys(submission)) if (!FIELDS.has(key)) errors.push(`不允许的字段：${key}。`);
   errors.push(...authorErrors(submission.author));
   if (errors.length) return {errors};
-  const checked = checkCard(submission, {catalog, source: submission.game_version, artPath: join(dirname(path), file.replace('.card.json', '.png')), skipMedia});
+  const checked = checkCard(submission, {catalog, source: submission.game_version, artPath: join(dirname(path), file.replace('.card.json', '.png')), skipMedia, effectDir: dirname(path)});
   if (checked.compiled && !file.startsWith(`card-${checked.compiled.definition_hash.slice(0, 12)}.`)) checked.errors.push('文件名中的哈希与卡牌内容不一致。');
   return {...checked, submission};
 }
@@ -143,10 +166,11 @@ export function checkPack(path, catalog, {skipMedia = false} = {}) {
   const digest = packHash(pack.cards);
   if (match[1] !== digest.slice(0, 12)) errors.push('文件名中的哈希与卡包内容不一致，请重新导出卡包。');
 
-  const cards = [], names = new Map(), hashes = new Set(), targets = new Set();
+  const cards = [], names = new Map(), hashes = new Set(), targets = new Set(), effects = new Map();
   for (const [index, entry] of pack.cards.entries()) {
     const artPath = join(dirname(path), packArtName(digest, String(entry.definition_hash ?? '')));
-    const checked = checkCard(entry, {catalog, source: pack.game_version, artPath, skipMedia});
+    const checked = checkCard(entry, {catalog, source: pack.game_version, artPath, skipMedia, effectDir: dirname(path)});
+    for (const effect of checked.effects ?? []) effects.set(effect.id, effect);
     const name = checked.compiled?.definition.name ?? entry.definition?.name ?? '?';
     const label = `第 ${index + 1} 张《${name}》`;
     errors.push(...checked.errors.map(message => `${label}：${message}`));
@@ -159,7 +183,14 @@ export function checkPack(path, catalog, {skipMedia = false} = {}) {
     if (checked.target) targets.add(checked.target.card_id);
     cards.push({entry, compiled: checked.compiled, target: checked.target, artPath: checked.artPath, label});
   }
-  return {errors, pack, cards, digest};
+  if (effects.size > MAX_PACK_EFFECTS) errors.push(`一个卡包最多带 ${MAX_PACK_EFFECTS} 个自定义特效，这个卡包有 ${effects.size} 个。`);
+  return {errors, pack, cards, digest, effects: [...effects.values()]};
+}
+
+/** effect-<id>.json files in the inbox that no card of the submitted packs uses; CI rejects them too. */
+export function strayEffects(fileNames, checkedPacks) {
+  const expected = new Set(checkedPacks.flatMap(({cards}) => (cards ?? []).flatMap(card => customEffectIds(card.compiled.definition))).map(effectFileName));
+  return fileNames.filter(name => EFFECT_FILE.test(name) && !expected.has(name));
 }
 
 /** PNGs in the inbox that belong to no card of their pack; CI rejects them so nothing slips into the repository unchecked. */

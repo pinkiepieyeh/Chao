@@ -2,7 +2,7 @@
 // node tools/library/add_card.mjs submissions/inbox/pack-xxx.pack.json [--series <n>] [--dry-run]
 // node tools/library/add_card.mjs submissions/inbox/card-xxx.card.json [--replace <card_id>] [--series <n>] [--dry-run]
 // Cards carrying "replaces" revise that card; revisions keep the original pack and author. A pack is all-or-nothing.
-import {writeFileSync, renameSync, mkdirSync} from 'node:fs';
+import {readFileSync, writeFileSync, renameSync, mkdirSync} from 'node:fs';
 import {basename, join} from 'node:path';
 import {acceptFile, replacedSummary} from './accept.mjs';
 import {DATA, ROOT, loadCatalog, saveCatalog} from './catalog_io.mjs';
@@ -22,6 +22,8 @@ console.log(JSON.stringify({name: accepted.name, author: accepted.author, cards:
 if (dryRun) process.exit(0);
 
 for (const {art, artBytes} of accepted.results) if (art) writeFileSync(join(DATA, 'art', `${art.id}.bin`), artBytes);
+if (accepted.effects?.length) mkdirSync(join(DATA, 'effects'), {recursive: true});
+for (const {id, path: effectPath} of accepted.effects ?? []) writeFileSync(join(DATA, 'effects', `${id}.json`), readFileSync(effectPath));
 saveCatalog(accepted.catalog);
 const acceptedDirectory = join(ROOT, 'submissions', 'accepted');
 mkdirSync(acceptedDirectory, {recursive: true});

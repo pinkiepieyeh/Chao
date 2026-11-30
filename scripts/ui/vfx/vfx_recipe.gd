@@ -2,7 +2,8 @@ class_name VfxRecipe
 extends RefCounted
 ## Battle effect recipes ("chao-vfx-v1"). A recipe is data, never code: layers of
 ## particles, built-in shader presets, projectiles and screen shake, each bounded so a
-## card's effect cannot stall the board or a phone GPU. See docs/cards/VFX.md.
+## card's effect cannot stall the board or a phone GPU. See docs/cards/VFX_AND_SOUNDS.md.
+## Mirrored by server/src/vfx_recipe.js; tests/run_vfx_parity.mjs keeps them in step.
 
 const FORMAT := "chao-vfx-v1"
 const MAX_LAYERS := 12
@@ -19,6 +20,10 @@ const BLENDS := ["add","mix"]
 const ANCHORS := ["target","source","impact","board"]
 const PRESETS := ["ring","flash","shockwave","beam","aura","sigil","glow"]
 const PATHS := ["line","arc","drop"]
+const PARTICLE_KEYS := ["texture","amount","lifetime","emit","explosiveness","shape","radius","extents","direction","spread","speed","gravity","damping","radial","scale","curve","colors","blend","angle","spin","align","aim"]
+## Card slots in media.effects (docs/cards/VFX_AND_SOUNDS.md).
+const SLOTS := ["play","deploy","attack","hit","heal","death","trigger"]
+const SLOT_NAMES := {"play":"打出","deploy":"部署","attack":"攻击","hit":"受击","heal":"治疗","death":"阵亡","trigger":"能力触发"}
 
 ## Returns "" when the recipe is valid, otherwise a Chinese error naming the field.
 static func validate(recipe: Variant) -> String:
@@ -65,7 +70,7 @@ static func _layer(layer: Variant, nested: bool, budget: Array) -> String:
 	var common := ["type","at","anchor","offset"]
 	var allowed: Array = []
 	match type:
-		"particles": allowed = ["texture","amount","lifetime","emit","explosiveness","shape","radius","extents","direction","spread","speed","gravity","damping","radial","scale","curve","colors","blend","angle","spin","align","aim"]
+		"particles": allowed = PARTICLE_KEYS
 		"shader": allowed = ["preset","life","radius","width","color","color2","strength","spin"]
 		"projectile":
 			if nested: return "命中效果里不能再有弹道"
@@ -124,6 +129,7 @@ static func _projectile(layer: Dictionary, budget: Array) -> String:
 		if not trail is Dictionary: return "trail 必须是粒子设置"
 		for key in trail:
 			if key in ["type","at","anchor","offset","emit","shape","radius","extents"]: return "trail 不能设置 " + str(key)
+			if not key in PARTICLE_KEYS: return "trail 不认识字段 " + str(key)
 		var error := _particles(trail, budget, count)
 		if not error.is_empty(): return "trail：" + error
 	if layer.has("impact"):
@@ -192,7 +198,9 @@ static func is_color(value: Variant) -> bool:
 	if not value is String: return false
 	var text: String = value
 	if not text.begins_with("#") or not text.length() in [7, 9]: return false
-	return text.substr(1).is_valid_hex_number()
+	for c in text.substr(1):
+		if not c in "0123456789abcdefABCDEF": return false
+	return true
 
 static func _plain(value: float) -> String:
 	return str(int(value)) if value == floorf(value) else str(value)
