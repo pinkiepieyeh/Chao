@@ -137,6 +137,8 @@ export function downloadPage(release, mirrored, shell = SHELL_FALLBACK) {
     if (!file) return '#';
     return mirrored.has(`${file.tag}/${file.name}`) ? `/releases/download/${file.tag}/${file.name}` : file.url;
   };
+  // The installer may be an older build that updates itself with this release's patch, so show its real name.
+  const fileName = (key, fallback) => releaseFiles({files: {[key]: release.files?.[key]}})[0]?.name ?? fallback;
   const size = key => release.files?.[key] ? `${(release.files[key].bytes / 1048576).toFixed(0)} MB` : '';
   const date = String(release.published_at ?? '').slice(0, 10);
   return `<!doctype html>
@@ -167,10 +169,11 @@ export function downloadPage(release, mirrored, shell = SHELL_FALLBACK) {
 <section class="glass-deep ui-card" aria-labelledby="h-dl">
 <h2 id="h-dl">下载</h2>
 <div class="ui-dl">
-<a class="pri" href="${escape(link('exe'))}"><b>Windows 版</b><span>Frontline-${escape(release.version)}.exe · ${size('exe')}</span></a>
-<a href="${escape(link('apk'))}"><b>Android 版</b><span>Frontline-${escape(release.version)}.apk · ${size('apk')}</span></a>
+<a class="pri" href="${escape(link('exe'))}"><b>Windows 版</b><span>${escape(fileName('exe', 'Frontline.exe'))} · ${size('exe')}</span></a>
+<a href="${escape(link('apk'))}"><b>Android 版</b><span>${escape(fileName('apk', 'Frontline.apk'))} · ${size('apk')}</span></a>
 <a href="https://github.com/xiangwu738-design/Chao/releases" rel="noopener"><b>GitHub 发布页</b><span>历史版本与源码</span></a>
 </div>
+${fileName('exe', '').includes(release.version) ? '' : `<p class="ui-note" style="margin-top:12px">安装包是上一个完整版本，装好后打开游戏会自动下载 ${escape(release.version)} 的更新包，重启后生效。</p>`}
 <p class="ui-note" style="margin-top:12px">已安装的玩家可以在游戏的“设置 → 关于”里直接更新。安装包、更新包和更新清单都有维护者签名，游戏会自动校验。联网对战可以使用 <a href="${MAIN_SITE}/account/">BHworks 账户</a> 登录，也可以游客身份加入。</p>
 </section>
 <section class="glass-deep ui-card" aria-labelledby="h-online">
