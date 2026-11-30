@@ -1247,7 +1247,7 @@ func _fetch_catalog_from(root: String, timeout: float) -> Dictionary:
 ## GitHub is authoritative; the mirror only answers when GitHub cannot be reached.
 func _fetch_github_catalog() -> Dictionary:
 	var fetched := _error("没有可用的卡库地址。")
-	var roots: Array = CardArtCache.remote_roots
+	var roots: Array = CardArtCache.catalog_roots()
 	for index in roots.size():
 		fetched = await _fetch_catalog_from(str(roots[index]), PRIMARY_FETCH_TIMEOUT if index == 0 and roots.size() > 1 else MIRROR_FETCH_TIMEOUT)
 		if fetched.ok: return fetched

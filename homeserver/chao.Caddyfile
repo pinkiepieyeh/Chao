@@ -1,0 +1,24 @@
+# 巢战 on homeserver: download page, GitHub mirror and the online match relay.
+# Appended to /etc/caddy/Caddyfile by homeserver/deploy.sh.
+chao.xiangwu.cc {
+	handle /relay* {
+		reverse_proxy 127.0.0.1:24680
+	}
+	handle_path /repo/* {
+		root * /srv/chao/mirror/repo
+		file_server {
+			hide .git
+		}
+	}
+	handle /releases/download/* {
+		root * /srv/chao/mirror
+		file_server {
+			hide *.sha256 *.part
+		}
+	}
+	handle {
+		root * /srv/chao/mirror/site
+		encode gzip
+		file_server
+	}
+}

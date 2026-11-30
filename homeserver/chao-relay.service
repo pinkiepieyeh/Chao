@@ -1,0 +1,23 @@
+[Unit]
+Description=巢战 online match relay (wss://chao.xiangwu.cc/relay)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=chao
+Group=chao
+ExecStart=/usr/bin/node /srv/chao/app/relay.mjs --port 24680
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

@@ -44,6 +44,9 @@ static func arguments(args: PackedStringArray) -> Dictionary:
 
 func execute(job_path: String, out_path: String) -> void:
 	var report := _run_job(job_path)
+	# The plugin checks the version; a loaded update patch reports its own build.
+	var updater: Node = Engine.get_main_loop().root.get_node_or_null("/root/ClientUpdate") if Engine.get_main_loop() is SceneTree else null
+	if updater != null: report.merge({"game_version": str(updater.current_version), "game_build": int(updater.current_build)})
 	var temp := out_path + ".tmp"
 	var file := FileAccess.open(temp, FileAccess.WRITE)
 	if file == null: return

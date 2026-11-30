@@ -1,10 +1,11 @@
 class_name MatchController
 extends Node
-## Direct ENet LAN matches. The host is trusted; this is not the production net-1 protocol.
+## Direct ENet LAN matches, and since 0.19.0 the same matches over the internet through the homeserver relay
+## (RelayPeer, joined by room code). The host is trusted; this is not the production net-1 protocol.
 
 const Runtime = preload("res://scripts/core/card_runtime.gd")
 const Battle = preload("res://scripts/core/battle_engine.gd")
-const PROTOCOL := "frontline-lan-48"
+const PROTOCOL := "frontline-lan-49"
 const MAX_PACKET_BYTES := 1048576
 const GRACE_SECONDS := 30.0
 ## LAN spectators follow one side and see what that player sees; they never hold a seat or act.
@@ -56,6 +57,9 @@ var _remote_peer := 0
 var _match_id := ""
 var _resume_token := ""
 var _address := ""
+## Room code of an online (relay) match; empty for LAN.
+var online_code := ""
+var _relay_url := RelayPeer.URL
 var _port := 24567
 var _suspended := false
 var _disconnect_deadline := 0.0
@@ -183,6 +187,83 @@ func host_game(deck: Array, keyword_defs: Array, port: int = 24567) -> Error:
 	_set_status("房间已建立 · UDP %d · 等待对手" % port)
 	return OK
 
+## Opens an online room on the relay; the room code appears in status once the relay answers.
+func host_online(deck: Array, keyword_defs: Array) -> Error:
+	var prepared := _prepare_deck(deck, keyword_defs)
+	var hq := _prepare_headquarters(headquarters, keyword_defs)
+	if not hq.ok: prepared=hq
+	if not prepared.ok:
+		notice.emit(prepared.error)
+		return ERR_INVALID_DATA
+	leave_game()
+	var peer := _relay()
+	var error := peer.host(PROTOCOL)
+	if error != OK:
+		notice.emit("无法连接联机服务器，请检查网络。")
+		return error
+	peer.room_ready.connect(func(code: String):
+		online_code = code
+		if mode == "host" and not connected: _set_status("联网房间 %s · 把房间号告诉对手" % code)
+	)
+	mode = "host"
+	local_player = 0
+	_deck = prepared.sources
+	_headquarters_source = hq.source
+	_keywords = prepared.keywords
+	_match_sins[0] = main_sin
+	_match_names[0] = commander_name
+	_match_characters[0] = character_id
+	_match_factions[0] = DeckRules.factions(prepared.sources,faction_catalog,main_faction_id,"",true).get("main_faction_id","")
+	_match_id = _random_token()
+	multiplayer.multiplayer_peer = peer
+	_set_status("正在建立联网房间…")
+	return OK
+
+## Joins an online room by its code.
+func join_online(code: String, deck: Array, keyword_defs: Array) -> Error:
+	var prepared := _prepare_deck(deck, keyword_defs)
+	var hq := _prepare_headquarters(headquarters, keyword_defs)
+	if not hq.ok: prepared=hq
+	if not prepared.ok:
+		notice.emit(prepared.error)
+		return ERR_INVALID_DATA
+	if not _valid_code(code): return ERR_INVALID_PARAMETER
+	leave_game()
+	mode = "client"
+	local_player = 1
+	_deck = prepared.sources
+	_headquarters_source = hq.source
+	_keywords = prepared.keywords
+	online_code = code.strip_edges().to_upper()
+	return _connect_peer()
+
+## Watches an online room; followed_player 0 is the host, 1 the joining player.
+func watch_online(code: String, followed_player: int) -> Error:
+	if not _valid_code(code) or not followed_player in [0, 1]: return ERR_INVALID_PARAMETER
+	leave_game()
+	mode = "client"
+	spectating = true
+	local_player = followed_player
+	online_code = code.strip_edges().to_upper()
+	return _connect_peer()
+
+func _match_label() -> String:
+	return "联网对局 " + online_code if not online_code.is_empty() else "局域网对局"
+
+static func _valid_code(code: String) -> bool:
+	var pattern := RegEx.new()
+	pattern.compile("^[A-Za-z0-9]{6}$")
+	return pattern.search(code.strip_edges()) != null
+
+func _relay() -> RelayPeer:
+	var peer := RelayPeer.new()
+	peer.url = _relay_url
+	peer.relay_error.connect(func(message: String):
+		_set_status(message)
+		notice.emit(message)
+	)
+	return peer
+
 func join_game(address: String, deck: Array, keyword_defs: Array, port: int = 24567) -> Error:
 	var prepared := _prepare_deck(deck, keyword_defs)
 	var hq := _prepare_headquarters(headquarters, keyword_defs)
@@ -271,6 +352,7 @@ func leave_game() -> void:
 	_cloud_store = null
 	cloud_room_id = ""
 	cloud_room_code = ""
+	online_code = ""
 	_cloud_polling = false
 	_cloud_pending = false
 	_closing = true
@@ -456,6 +538,15 @@ func _cloud_uuid() -> String:
 func _connect_peer() -> Error:
 	if multiplayer.multiplayer_peer != null:
 		multiplayer.multiplayer_peer.close()
+	if not online_code.is_empty():
+		var relay := _relay()
+		var failed := relay.join(PROTOCOL, online_code)
+		if failed != OK:
+			_set_status("无法连接联机服务器，请检查网络")
+			return failed
+		multiplayer.multiplayer_peer = relay
+		_set_status("正在加入联网房间 %s…" % online_code)
+		return OK
 	var peer := ENetMultiplayerPeer.new()
 	var error := peer.create_client(_address, _port)
 	if error != OK:
@@ -485,7 +576,7 @@ func _connected_to_server() -> void:
 func _connection_failed() -> void:
 	if mode == "client":
 		connected = false
-		_set_status("连接失败，请检查房主地址、防火墙和 UDP 端口")
+		_set_status("无法加入联网房间，请检查房间号和网络" if not online_code.is_empty() else "连接失败，请检查房主地址、防火墙和 UDP 端口")
 
 func _server_disconnected() -> void:
 	if _closing or mode != "client":
@@ -563,7 +654,7 @@ func _hello(message: Dictionary) -> void:
 		if _suspended:
 			_suspended = false
 			_engine.state["state_seq"] += 1
-		_set_status("局域网对局 · 对手已重连")
+		_set_status(_match_label() + " · 对手已重连")
 		_welcome.rpc_id(sender, {"protocol": PROTOCOL, "match_id": _match_id, "resume_token": _resume_token})
 		_refresh_views()
 		return
@@ -600,7 +691,7 @@ func _hello(message: Dictionary) -> void:
 	_resume_token = _random_token()
 	_handshakes.erase(sender)
 	connected = true
-	_set_status("局域网对局 · 房主裁定")
+	_set_status(_match_label() + " · 房主裁定")
 	_welcome.rpc_id(sender, {"protocol": PROTOCOL, "match_id": _match_id, "resume_token": _resume_token})
 	_refresh_views()
 
@@ -658,7 +749,7 @@ func _welcome(message: Dictionary) -> void:
 	_resume_token = message.resume_token
 	_reconnect_deadline = 0.0
 	connected = true
-	_set_status("局域网对局 · 已连接房主")
+	_set_status(_match_label() + " · 已连接房主")
 	if not _pending_action.is_empty():
 		_pending_sent = _now()
 		_pending_retries = 0

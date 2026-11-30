@@ -68,6 +68,7 @@ var cloud_loading := false
 var selected_hand := ""
 var selected_unit := -1
 var host_address := "127.0.0.1"
+var online_room_code := ""
 var port_number := 24567
 const CardSeries = preload("res://scripts/core/card_series.gd")
 var library_series := 0
@@ -2473,6 +2474,12 @@ func _network_lobby() -> void:
 	_text(practice,"使用当前牌组进行镜像练习。",15,MUTED);_spacer(practice,true)
 	_button(practice,"开始练习",_start_solo,true)
 	_button(practice,"编辑当前牌组",func():_navigate("library"))
+	var online:=_panel(side);_label(online,"联网对战",21);_label(online,"ONLINE",11,GOLD)
+	_text(online,"通过 chao.xiangwu.cc 联机，不需要同一局域网，也不用设置端口。建房后把房间号告诉对手。",14,MUTED)
+	var online_actions:=_hbox(online)
+	_button(online_actions,"创建房间",_host_online,true)
+	_button(online_actions,"加入房间",_online_join_dialog.bind(false))
+	_button(online_actions,"观战",_online_join_dialog.bind(true))
 	var lan:=_panel(side);_label(lan,"局域网",21);_button(lan,"直连设备",_lan_dialog)
 	if match_controller.mode!="menu":
 		_button(lan,"返回进行中的对局",func():_navigate("battle"))
@@ -2615,6 +2622,61 @@ func _join_match() -> void:
 	var err: int = match_controller.join_game(host_address, deck.deck, deck.get("keyword_definitions", store.keyword_definitions), port_number)
 	if err != OK: _notify("加入失败：" + error_string(err)); return
 	_navigate("battle")
+
+## Copies the deck and commander settings into match_controller; {} when the deck cannot be used.
+func _prepare_match() -> Dictionary:
+	if not _can_begin_match(): return {}
+	match_controller.faction_catalog = store.factions.duplicate(true)
+	match_controller.main_sin = store.main_sin
+	match_controller.ally_sin = store.ally_sin
+	match_controller.commander_name = str(store.account_identity.get("display_name",store.settings.get("player_name","指挥官")))
+	match_controller.character_id = CharacterCatalog.selected()
+	match_controller.main_faction_id = store.main_faction_id
+	var deck := store.compile_deck()
+	if not deck.ok:
+		_notify(deck.error)
+		return {}
+	match_controller.headquarters=deck.headquarters
+	return deck
+
+func _host_online() -> void:
+	var deck := _prepare_match()
+	if deck.is_empty(): return
+	var err: int = match_controller.host_online(deck.deck, deck.get("keyword_definitions", store.keyword_definitions))
+	if err != OK: _notify("联网房间创建失败：" + error_string(err)); return
+	var announce := func(_code := ""):
+		var code: String = match_controller.online_code
+		if code.is_empty(): return
+		DisplayServer.clipboard_set(code)
+		_notify("联网房间号 %s 已复制，发给对手即可加入。" % code)
+	match_controller.multiplayer.multiplayer_peer.room_ready.connect(announce)
+	_navigate("battle")
+
+func _online_join_dialog(watch: bool) -> void:
+	var panel := _modal("联网观战" if watch else "加入联网房间")
+	_text(panel, "输入房主给你的 6 位房间号。" + ("观战不需要牌组，选择要跟随的一方：会看到这一方的手牌。" if watch else "双方需要使用相同版本。"), 15, MUTED)
+	var code := _line(panel, online_room_code, "房间号，例如 K7Q2MX")
+	code.max_length = 6
+	code.text_changed.connect(func(value): online_room_code = value.strip_edges().to_upper())
+	if watch:
+		for seat in [0, 1]:
+			_button(panel, "跟随房主" if seat == 0 else "跟随加入方", func():
+				_close_modal()
+				if not _can_begin_match(): return
+				match_controller.commander_name = str(store.account_identity.get("display_name",store.settings.get("player_name","指挥官")))
+				var err: int = match_controller.watch_online(online_room_code, seat)
+				if err != OK: _notify("观战失败：" + ("请输入 6 位房间号" if err == ERR_INVALID_PARAMETER else error_string(err))); return
+				_navigate("battle")
+			, seat == 0)
+		return
+	_button(panel, "加入", func():
+		_close_modal()
+		var deck := _prepare_match()
+		if deck.is_empty(): return
+		var err: int = match_controller.join_online(online_room_code, deck.deck, deck.get("keyword_definitions", store.keyword_definitions))
+		if err != OK: _notify("加入失败：" + ("请输入 6 位房间号" if err == ERR_INVALID_PARAMETER else error_string(err))); return
+		_navigate("battle")
+	, true)
 
 func _can_begin_match() -> bool:
 	if match_controller.mode != "menu":
@@ -3299,6 +3361,8 @@ func _startup_catalog(serial: int) -> void:
 	_startup_stage("emotes",("内置表情 · %d 个"%emotes.catalog.size()) if ok else "表情 · 使用本地配置",ok)
 
 func _startup_updates(serial: int) -> void:
+	# Reaching the startup screen means a freshly loaded update patch works; keep it for the next start.
+	ClientUpdate.mark_healthy()
 	await ClientUpdate.check()
 	if serial!=_boot_serial: return
 	# Being offline is not a startup failure; only a manifest with a bad signature is.

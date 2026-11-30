@@ -1,5 +1,6 @@
 extends SceneTree
 ## Run two independent Godot processes with -- --role=host|client --port=PORT.
+## With --relay=ws://127.0.0.1:N/relay --code-file=PATH the same match runs through the online relay instead.
 const Controller = preload("res://scripts/network/match_controller.gd")
 const Runtime = preload("res://scripts/core/card_runtime.gd")
 
@@ -13,6 +14,9 @@ var saw_suspend := false
 var received_initial := false
 var started := 0.0
 var last_play_request: Dictionary = {}
+var relay := ""
+var mulliganed := false
+var code_file := ""
 
 func _initialize() -> void:
 	for argument in OS.get_cmdline_user_args():
@@ -20,6 +24,10 @@ func _initialize() -> void:
 			role = argument.trim_prefix("--role=")
 		elif argument.begins_with("--port="):
 			port = int(argument.trim_prefix("--port="))
+		elif argument.begins_with("--relay="):
+			relay = argument.trim_prefix("--relay=")
+		elif argument.begins_with("--code-file="):
+			code_file = argument.trim_prefix("--code-file=")
 	call_deferred("_run")
 
 func _run() -> void:
@@ -53,6 +61,21 @@ func _run() -> void:
 		return
 	started = Time.get_ticks_msec() / 1000.0
 	var error: Error
+	if not relay.is_empty():
+		controller._relay_url = relay
+		if role == "host":
+			error = controller.host_online(_fixtures("host"), definitions)
+			controller.multiplayer.multiplayer_peer.room_ready.connect(func(code):
+				var file := FileAccess.open(code_file, FileAccess.WRITE)
+				file.store_string(code)
+				file.close()
+			)
+		else:
+			while not FileAccess.file_exists(code_file): await create_timer(0.1).timeout
+			error = controller.join_online(FileAccess.get_file_as_string(code_file), _fixtures("client"), definitions)
+		_check(error == OK, "relay open")
+		_timeout()
+		return
 	if role == "host":
 		error = controller.host_game(_fixtures("host"), definitions, port)
 	else:
@@ -132,6 +155,12 @@ func _changed() -> void:
 		received_initial = true
 		_check(state.players[0].main_faction_id=="22222222-2222-4222-8222-222222222222" and state.players[1].main_faction_id=="11111111-1111-4111-8111-111111111111","LAN freezes both nominal main factions")
 		_check(not JSON.stringify(state).contains("_%s_only_" % ("client" if role == "host" else "host")), "opponent definitions absent from initial snapshot")
+	# Both sides keep their opening hand; the scenario starts once the mulligan is over.
+	if state.has("mulligan"):
+		if not mulliganed:
+			mulliganed = true
+			controller.submit_action.call_deferred({"type": "mulligan", "hand_ids": []})
+		return
 	if role == "host":
 		_host_step(state)
 	else:

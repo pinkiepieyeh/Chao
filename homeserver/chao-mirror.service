@@ -1,0 +1,17 @@
+[Unit]
+Description=巢战 mirror: sync release files and card data from GitHub
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=chao
+Group=chao
+ExecStart=/usr/bin/node /srv/chao/app/mirror_sync.mjs --root /srv/chao/mirror --key /srv/chao/update_public.pem
+TimeoutStartSec=2h
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/srv/chao/mirror
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes

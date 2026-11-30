@@ -2,7 +2,18 @@ class_name CardArtCache
 extends RefCounted
 const GITHUB_RAW := "https://raw.githubusercontent.com/xiangwu738-design/Chao/main/"
 const JSDELIVR := "https://cdn.jsdelivr.net/gh/xiangwu738-design/Chao@main/"
-static var remote_roots: Array = [GITHUB_RAW, JSDELIVR]
+## homeserver mirrors the repository from GitHub; GitHub and jsDelivr stay as fallbacks.
+const MIRROR := "https://chao.xiangwu.cc/repo/"
+static var remote_roots: Array = [MIRROR, GITHUB_RAW, JSDELIVR]
+## Card art is not bundled since 0.19.0, so a library page can ask for hundreds of files at once.
+const MAX_DOWNLOADS := 6
+static var _active_downloads := 0
+## A source that cannot be reached is skipped for a while instead of costing every file a timeout.
+static var _skip_until: Dictionary = {}
+
+## The card catalog is not signed: GitHub stays authoritative and the mirror only answers when GitHub cannot.
+static func catalog_roots() -> Array:
+	return [GITHUB_RAW, JSDELIVR, MIRROR]
 static var running: Dictionary = {}
 static var origin := "https://wzb.rainplay.cn:36410"
 static var directory := "user://card-art"
@@ -34,7 +45,15 @@ static func record_token_art_ids(record: Dictionary) -> Dictionary:
 
 ## Downloads a content-addressed asset, trying each source in order; callers verify its SHA-256.
 static func download(path: String, limit: int, tree: SceneTree) -> PackedByteArray:
+	while _active_downloads >= MAX_DOWNLOADS: await tree.process_frame
+	_active_downloads += 1
+	var result := await _download(path, limit, tree)
+	_active_downloads -= 1
+	return result
+
+static func _download(path: String, limit: int, tree: SceneTree) -> PackedByteArray:
 	for root in remote_roots:
+		if int(_skip_until.get(root, 0)) > Time.get_ticks_msec(): continue
 		var http := HTTPRequest.new()
 		http.timeout = 30
 		http.max_redirects = 0
@@ -46,6 +65,7 @@ static func download(path: String, limit: int, tree: SceneTree) -> PackedByteArr
 			var response: Array = await http.request_completed
 			DownloadTracker.finish(tracked)
 			if response[0] == HTTPRequest.RESULT_SUCCESS and response[1] == 200: bytes = response[3]
+			elif response[0] in [HTTPRequest.RESULT_CANT_CONNECT, HTTPRequest.RESULT_CANT_RESOLVE, HTTPRequest.RESULT_CONNECTION_ERROR, HTTPRequest.RESULT_TLS_HANDSHAKE_ERROR, HTTPRequest.RESULT_TIMEOUT]: _skip_until[root] = Time.get_ticks_msec() + 300000
 		http.queue_free()
 		if not bytes.is_empty(): return bytes
 	return PackedByteArray()

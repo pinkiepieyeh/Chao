@@ -53,22 +53,29 @@ flowchart TD
 
 ### 媒体文件
 
-卡图和音效的文件名就是内容的 SHA-256。查找顺序是：游戏包 → 本地缓存 → 从 GitHub 下载。下载后必须核对哈希才会使用并缓存。表情不随卡库更新，改动表情需要发新客户端。
+卡图、音效和卡牌特效的文件名就是内容的 SHA-256。查找顺序是：游戏包 → 本地缓存 → 下载（chao.xiangwu.cc 镜像 → GitHub → jsDelivr）。下载后必须核对哈希才会使用并缓存。0.19.0 起卡图不再打进安装包，全部按需下载，同时最多 6 个。表情不随卡库更新，改动表情需要发新客户端。
 
 ### 已停用的功能
 
-在线对战、账号、共享牌组、战局统计和网页工坊。单人练习和局域网直连继续可用。
+账号、共享牌组、战局统计和网页工坊。单人练习、局域网直连和联网对战（0.19.0 起）可用。
+
+### 联网对战
+
+0.19.0 起，对战页的“联网对战”通过 homeserver 上的中继（`wss://chao.xiangwu.cc/relay`）联机：房主建房得到 6 位房间号，对手和观众凭房间号加入。对局逻辑和局域网完全相同，仍由房主的游戏裁定，中继只转发数据包，没有账号。客户端实现是 `scripts/network/relay_peer.gd`（一个 `MultiplayerPeerExtension`），服务器在 `homeserver/`，见那里的 README。
 
 局域网房间可以观战（0.12.1 起）：在“局域网直连”里填房主地址后点“观战”，选择跟随房主或加入方。观战不需要牌组，每个房间最多 4 人；观众看到跟随一方的手牌，不能行动，房主会收到加入和离开的提示。实现在 `scripts/network/match_controller.gd`（`watch_game`、`_watch`），测试是 `tests/test_lan_watch.gd`，需要同时启动房主、观众和对手三个进程。
 
 ### 客户端更新
 
-0.9.10 起，游戏启动时读取仓库里的 `release/client.json`（GitHub 连不上时走 jsDelivr 镜像），发现新版本会提示，在“设置 → 关于”中更新。
+0.9.10 起，游戏启动时读取仓库里的 `release/client.json`，发现新版本会提示，在“设置 → 关于”中更新。0.19.0 起先读 chao.xiangwu.cc 镜像，再读 GitHub 和 jsDelivr；下载文件也是镜像优先。
+
+- **更新包（0.19.0 起）：** 清单可以为 Windows 和 Android 各带一个更新包（`patches`），只含相对某个完整安装包（`base_build`）改动过的文件。安装包正是那个版本的玩家会下载更新包，存到 `user://updates/`，下次启动时由 `client_update.gd` 在其他脚本加载前载入。启动到主界面前崩溃的话，下一次启动会丢弃这个更新包，退回安装包版本。`client_update.gd` 本身、`project.godot`、全局类名（`class_name`）和 GDExtension 的改动无法用更新包发布，必须发完整安装包。
 
 - **Windows：** 游戏从 GitHub Releases 下载新的 exe，核对大小和 SHA-256 后放在原来的文件夹，点“安装并重启”即切换到新版本，旧 exe 自动删除。文件夹不可写时下载到用户目录。
 - **Android：** 在浏览器中打开 apk 下载链接，由系统安装器安装。只有用同一签名打包的 apk 才能覆盖安装。
 - **签名：** `client.json` 用维护者本机的私钥签名，客户端只接受能用内置公钥验证的版本。仓库成员即使有写入权限，也无法替玩家换掉安装包。
 - 0.9.9 及更早的版本没有这个功能，需要手动下载一次 0.9.10。
+- 0.19.0 之前的客户端只接受不超过 512 MiB 的安装包，超过时整个清单都会被拒绝。0.16.0 到 0.18.0 正是因此收不到更新；`publish_client.mjs` 现在会拒绝超过这个大小的安装包。
 
 ## 二、玩家如何做卡
 
@@ -250,6 +257,16 @@ AI 可以通过 `scenario` 调整局面，测试条件效果：
    ```bash
    node tools/publish_client.mjs --version <版本> --build <构建号> --exe build/Frontline-<版本>.exe --apk build/Frontline-<版本>.apk --live2d addons/gd_cubism/bin/libgd_cubism.windows.release.x86_64.dll --key ../update_private.pem --notes notes.md
    ```
+
+   要同时发布更新包时（0.19.1 起），先用基础包导出只含改动的更新包，上传到同一个 Release，再在签名时加上：
+
+   ```bash
+   godot --headless --path . --export-patch "Windows Desktop" build/Frontline-<版本>-windows.pck --patches ../bases/base-1900-windows.pck
+   godot --headless --path . --export-patch "Android" build/Frontline-<版本>-android.pck --patches ../bases/base-1900-android.pck
+   node tools/publish_client.mjs ... --patch-base 1900 --patch-windows build/Frontline-<版本>-windows.pck --patch-android build/Frontline-<版本>-android.pck
+   ```
+
+   基础包 `base-<build>-windows.pck`、`base-<build>-android.pck` 在每次发完整安装包时用 `--export-pack` 导出，存在 `.runtime/bases`（不在仓库里）。改了 `client_update.gd`、`project.godot`、类名或 GDExtension 时不能出更新包，要提高 `BASE_BUILD` 发完整安装包并导出新的基础包。
 
    自动更新只替换 exe。清单里写了 `--live2d` 时，0.11.1 起的 Windows 版发现 exe 旁边缺少这个 DLL（或内容不同）会提示下载，下次启动生效；更新到新版本时也会一并下载。
 
