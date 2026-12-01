@@ -103,3 +103,9 @@ node tools/build_scene_pack.mjs "C:/Users/ASUS/Desktop/song"   # 输出到 build
    ```
 
 换素材后重新运行生成脚本：新文件有新的哈希，旧文件可以留着（老版本游戏还在用）。本机测试不用上传：`node tools/serve_scene_pack.mjs --rate 400`，再用 `CHAO_SCENE_PACK_URL=http://127.0.0.1:8765/` 启动游戏；测试：`tests/test_home_scene_pack.gd`（文件开头写了运行方法）。
+
+## 联机大厅与随机匹配（0.20.1 起）
+
+- 建房时带上 `public: true`（和不超过 24 字的 `title`），房间就会列在 `GET /relay/lobby` 里：`{generated, waiting, rooms: [{code, host, title, protocol, playing, players, age_s}]}`，最多 100 个，新的在前。`waiting` 是正在随机匹配的人数。不公开的房间不会列出。
+- 随机匹配用单独的连接：发 `{op:"queue", protocol, token}`，中继回 `{op:"waiting", paired}`。两人配上后，中继让先到的一方 `{op:"matched", role:"host"}`，它照常建一个房间，再在匹配连接上发 `{op:"room", code}`；中继把 `{op:"matched", role:"join", code}` 转给另一方，然后关闭两条匹配连接。配对后、房间建好前有一方断开，另一方会收到错误，需要重新匹配。
+- 匹配和建房一样需要登录 BHworks 账户并有 game_access。

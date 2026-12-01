@@ -242,3 +242,35 @@ test('without --require-account an account without game_access is still refused'
     guest.socket.close();
   } finally { lenient.close(); }
 });
+
+test('lobby lists public rooms and random matching pairs two players', async () => {
+  const host = client(); await host.open;
+  host.send({op: 'host', protocol: PROTOCOL, public: true, title: '一起来'});
+  const hosted = await host.next();
+  const privateHost = client(); await privateHost.open;
+  privateHost.send({op: 'host', protocol: PROTOCOL});
+  await privateHost.next();
+  const lobby = await (await fetch(base + '/relay/lobby')).json();
+  const listed = lobby.rooms.map(room => room.code);
+  assert.ok(listed.includes(hosted.room), 'the public room is listed');
+  assert.equal(lobby.rooms.find(room => room.code === hosted.room).title, '一起来');
+  assert.equal(listed.length, 1, 'private rooms stay unlisted');
+  host.socket.close(); privateHost.socket.close();
+
+  const first = client(); await first.open;
+  first.send({op: 'queue', protocol: PROTOCOL, token: 'token-alice'});
+  assert.deepEqual(await first.next(), {op: 'waiting', paired: false});
+  const second = client(); await second.open;
+  second.send({op: 'queue', protocol: PROTOCOL, token: 'token-bob'});
+  assert.deepEqual(await first.next(), {op: 'matched', role: 'host'});
+  assert.deepEqual(await second.next(), {op: 'waiting', paired: true});
+  // The matched host opens an ordinary room and passes its code on.
+  const room = client(); await room.open;
+  room.send({op: 'host', protocol: PROTOCOL, token: 'token-alice'});
+  const opened = await room.next();
+  first.send({op: 'room', code: opened.room});
+  assert.deepEqual(await second.next(), {op: 'matched', role: 'join', code: opened.room});
+  assert.equal((await first.next()).op, 'closed', 'queue connections close once matched');
+  assert.equal((await second.next()).op, 'closed');
+  room.socket.close();
+});

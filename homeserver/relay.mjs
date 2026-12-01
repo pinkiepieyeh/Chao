@@ -19,6 +19,10 @@
 //   should forget it) or "unavailable" when it could not be checked. Without --require-account both continue as a
 //   guest; with it "invalid" is refused and "unavailable" continues as a guest.
 // HTTP: /relay/health, /relay/stats (public summary) and /relay/stats/player/<name> (one account, for the game's profile).
+// Lobby: a host may send public:true (and a short title) to list its room at /relay/lobby while it waits for an opponent.
+// Random match: {op:"queue",protocol[,token]} on its own connection waits for another player of the same protocol; the
+//   relay answers one with {op:"matched",role:"host"}, that client hosts a normal room and sends {op:"room",code} on the
+//   queue connection, and the relay passes {op:"matched",role:"join",code} to the other. Then both queue connections close.
 import {createServer} from 'node:http';
 import {createHash, randomBytes, randomInt} from 'node:crypto';
 import {readFileSync, renameSync, writeFileSync} from 'node:fs';
@@ -146,6 +150,7 @@ export function createRelay({limits = LIMITS, log = () => {}, trustProxy = true,
   const perAddress = new Map();     // address -> open connections
   const created = new Map();        // address -> [timestamps]
   const connections = new Set();
+  const queue = new Map();          // protocol -> the connection waiting for a random opponent
   const startedAt = Date.now();
 
   const address = request => {
@@ -232,11 +237,27 @@ export function createRelay({limits = LIMITS, log = () => {}, trustProxy = true,
       if (recent.length >= limits.roomsPerAddressPerMinute) return conn.fail('建房过于频繁，请稍后再试。');
       created.set(conn.address, [...recent, now]);
       const room = {code: newCode(), secret: randomBytes(18).toString('base64url'), protocol, host: conn, peers: new Map(),
-        hostLeftAt: 0, touched: now, match: null, lastStart: 0};
+        hostLeftAt: 0, touched: now, match: null, lastStart: 0, created: now,
+        public: message.public === true, title: String(message.title ?? '').replace(/[\u0000-\u001f]/g, '').slice(0, 24)};
       rooms.set(room.code, room);
       conn.room = room; conn.id = 1;
       conn.text({op: 'hosted', room: room.code, secret: room.secret, ...account(conn)});
       log(`room ${room.code} hosted (${protocol})${conn.name ? ` by ${conn.name}` : ''}`);
+      return;
+    }
+    if (message.op === 'queue') {
+      conn.queued = protocol;
+      const waiting = queue.get(protocol);
+      if (waiting && waiting !== conn && !waiting.closed) {
+        queue.delete(protocol);
+        waiting.partner = conn; conn.partner = waiting;
+        waiting.text({op: 'matched', role: 'host'});
+        conn.text({op: 'waiting', paired: true});
+        log(`match paired ${waiting.name ?? 'guest'} with ${conn.name ?? 'guest'}`);
+      } else {
+        queue.set(protocol, conn);
+        conn.text({op: 'waiting', paired: false});
+      }
       return;
     }
     if (message.op === 'join') {
@@ -258,7 +279,17 @@ export function createRelay({limits = LIMITS, log = () => {}, trustProxy = true,
 
   function control(conn, message) {
     const room = conn.room;
+    if (conn.queued && message && message.op === 'room') {
+      const code = String(message.code ?? '').trim().toUpperCase();
+      const partner = conn.partner;
+      if (!partner || partner.closed || !rooms.has(code)) return;
+      partner.text({op: 'matched', role: 'join', code});
+      conn.matchedRoom = true; partner.matchedRoom = true;
+      setTimeout(() => { conn.fail(''); partner.fail(''); }, 500).unref();
+      return;
+    }
     if (!room) {
+      if (conn.queued) return;
       if (conn.greeting) return;
       conn.greeting = true;
       identify(conn, message).then(() => { if (!conn.closed) hello(conn, message); conn.greeting = false; });
@@ -300,6 +331,15 @@ export function createRelay({limits = LIMITS, log = () => {}, trustProxy = true,
 
   function left(conn) {
     connections.delete(conn);
+    if (conn.queued) {
+      if (queue.get(conn.queued) === conn) queue.delete(conn.queued);
+      // A pair that breaks before the room is ready: the other player goes back to waiting.
+      const partner = conn.partner;
+      if (partner && !partner.closed && !partner.matchedRoom) {
+        partner.partner = null;
+        partner.fail('对手已离开匹配，请重新匹配。');
+      }
+    }
     const count = (perAddress.get(conn.address) ?? 1) - 1;
     if (count > 0) perAddress.set(conn.address, count); else perAddress.delete(conn.address);
     const room = conn.room;
@@ -345,6 +385,15 @@ export function createRelay({limits = LIMITS, log = () => {}, trustProxy = true,
       days, leaderboard, recent: stats.data.recent.slice(0, 50)};
   }
 
+  /** Public rooms with a host, newest first: those waiting for an opponent and those playing (to watch). */
+  function lobby() {
+    const listed = [...rooms.values()].filter(room => room.public && room.host)
+      .sort((a, b) => b.created - a.created).slice(0, 100)
+      .map(room => ({code: room.code, host: room.host.name ?? null, title: room.title, protocol: room.protocol,
+        playing: Boolean(room.match), players: room.peers.size + 1, age_s: Math.round((Date.now() - room.created) / 1000)}));
+    return {generated: new Date().toISOString(), waiting: [...queue.values()].filter(conn => !conn.closed).length, rooms: listed};
+  }
+
   function playerStats(name) {
     const key = Object.keys(stats.data.history).find(item => item.toLowerCase() === name.toLowerCase())
       ?? Object.keys(stats.data.accounts).find(item => item.toLowerCase() === name.toLowerCase()) ?? name;
@@ -362,6 +411,7 @@ export function createRelay({limits = LIMITS, log = () => {}, trustProxy = true,
     };
     if (path === '/relay/health' || path === '/health') return json(health());
     if (path === '/relay/stats' || path === '/stats') return json(publicStats());
+    if (path === '/relay/lobby' || path === '/lobby') return json(lobby());
     const player = path.match(/^\/(?:relay\/)?stats\/player\/([^/]+)$/);
     if (player) {
       let name = '';
@@ -394,7 +444,7 @@ export function createRelay({limits = LIMITS, log = () => {}, trustProxy = true,
     });
     connections.add(conn);
     stats.online(connections.size);
-    setTimeout(() => { if (!conn.room) conn.fail('连接准备超时。'); }, limits.helloMs).unref();
+    setTimeout(() => { if (!conn.room && !conn.queued) conn.fail('连接准备超时。'); }, limits.helloMs).unref();
   });
 
   server.rooms = rooms;
@@ -407,7 +457,7 @@ class Connection {
   constructor(socket, address, limits, handlers) {
     this.socket = socket; this.address = address; this.limits = limits; this.handlers = handlers;
     this.buffer = Buffer.alloc(0); this.fragments = []; this.fragmentOp = 0; this.closed = false; this.failing = false;
-    this.room = null; this.id = 0; this.name = null; this.gameAccess = false; this.auth = ''; this.greeting = false;
+    this.room = null; this.queued = ''; this.partner = null; this.id = 0; this.name = null; this.gameAccess = false; this.auth = ''; this.greeting = false;
     this.window = {at: Date.now(), bytes: 0, frames: 0};
     socket.on('data', chunk => this.receive(chunk));
     socket.on('close', () => this.finish());

@@ -170,6 +170,8 @@ func select_deck_faction(id: String) -> String:
 
 ## Whether a card belongs in the library while the deck is built for deck_faction: that faction, the basic one, or none.
 func shows_for_deck(definition: Dictionary) -> bool:
+	# Decks no longer pick a faction; only the sins narrow the library (see main.gd _populate_library).
+	return true
 	if deck_faction.is_empty() or not factions.has(deck_faction): return true
 	var id := str(definition.get("faction_id", ""))
 	return id.is_empty() or id == deck_faction or id == FactionCatalog.basic_id(factions)

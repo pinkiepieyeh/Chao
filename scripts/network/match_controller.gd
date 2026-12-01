@@ -193,7 +193,8 @@ func host_game(deck: Array, keyword_defs: Array, port: int = 24567) -> Error:
 	return OK
 
 ## Opens an online room on the relay; the room code appears in status once the relay answers.
-func host_online(deck: Array, keyword_defs: Array) -> Error:
+## public lists the room in the relay lobby, with title as its caption.
+func host_online(deck: Array, keyword_defs: Array, public := false, title := "") -> Error:
 	var prepared := _prepare_deck(deck, keyword_defs)
 	var hq := _prepare_headquarters(headquarters, keyword_defs)
 	if not hq.ok: prepared=hq
@@ -202,6 +203,8 @@ func host_online(deck: Array, keyword_defs: Array) -> Error:
 		return ERR_INVALID_DATA
 	leave_game()
 	var peer := _relay()
+	peer.public_room = public
+	peer.room_title = title
 	var error := peer.host(PROTOCOL)
 	if error != OK:
 		notice.emit("无法连接联机服务器，请检查网络。")

@@ -93,6 +93,11 @@ var library_card_width := 202.0
 var library_detail: VBoxContainer
 ## Desktop: the deck's name, count, sins, faction, HQ and actions in one bar above the shelf (the side panel is hidden).
 var library_deck_bar: HBoxContainer
+## Desktop shelf motion: the wheel eases towards a target position; dragging pans it and coasts after release.
+var library_scroll_target := 0.0
+var library_pan := {}
+var library_panned := false
+var library_pan_velocity := 0.0
 var library_focus := ""
 var library_scroll: ScrollContainer
 var deck_scroll: ScrollContainer
@@ -130,6 +135,9 @@ var account_button: Button
 var settings_tab := "display"
 ## Mode shown on the 对战 terminal page: terminal, online, practice or lan.
 var terminal_tab := "terminal"
+## Random matching in progress (scripts/network/matchmaker.gd), freed when it ends.
+var matchmaker: Node
+const LOBBY_URL := "https://chao.xiangwu.cc/relay/lobby"
 var library_curve: Control
 var toast: PanelContainer
 var _page_anim: Tween
@@ -203,7 +211,11 @@ func _ready() -> void:
 	add_child(downloads)
 	_startup_begin()
 
+func _input(event: InputEvent) -> void:
+	_library_shelf_drag(event)
+
 func _process(delta: float) -> void:
+	_library_shelf_step(delta)
 	if not mobile: return
 	safe_area_elapsed += delta
 	if safe_area_elapsed >= 0.5:
@@ -1498,6 +1510,9 @@ func _library() -> void:
 	sin_picker.custom_minimum_size.x = 120
 	sin_picker.item_selected.connect(func(index): library_sin=sins[index]; _populate_library())
 	library_faction_picker = _option(tools, ["全部阵营"], 0)
+	# Factions are no longer part of deck building: the filter stays hidden and unset.
+	library_faction_picker.visible = false
+	library_faction = ""
 	library_faction_picker.name = "LibraryFactionFilter"
 	library_faction_picker.fit_to_longest_item = false
 	library_faction_picker.custom_minimum_size.x = 150
@@ -1546,7 +1561,6 @@ func _library() -> void:
 		bar_title.name = "BarDeckTitle"; bar_title.tooltip_text = "命名与保存"; bar_title.add_theme_font_size_override("font_size", 18)
 		_label(library_deck_bar, "", 18, GOLD).name = "BarDeckCount"
 		_button(library_deck_bar, "主、副罪孽", _deck_sins_dialog).name = "BarDeckSins"
-		_button(library_deck_bar, "阵营", _deck_faction_dialog).name = "BarDeckFaction"
 		_button(library_deck_bar, "总部", _headquarters_dialog).name = "BarDeckHq"
 		var bar_status := _label(library_deck_bar, "", 12, MUTED)
 		bar_status.name = "BarDeckStatus"; bar_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1574,7 +1588,12 @@ func _library() -> void:
 	library_scroll = ScrollContainer.new()
 	library_scroll.name = "LibraryShelf"
 	library_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED if mobile else ScrollContainer.SCROLL_MODE_AUTO
-	if not mobile: library_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	if not mobile:
+		library_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		library_scroll.gui_input.connect(_library_shelf_wheel)
+		library_scroll_target = 0.0
+		library_pan = {}
+		library_pan_velocity = 0.0
 	library_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	library_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	shelf.add_child(library_scroll)
@@ -1608,6 +1627,7 @@ func _library() -> void:
 	library_deck_count = _label(deck_header, "%02d / 40" % store.deck_ids.size(), 17, GOLD)
 	_button(side, "主、副罪孽", _deck_sins_dialog).name="DeckSinsButton"
 	var faction_button := _button(side, "阵营 · 不限", _deck_faction_dialog)
+	faction_button.visible = false
 	faction_button.name = "DeckFactionButton"
 	faction_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	faction_button.clip_text = true
@@ -1655,6 +1675,58 @@ func _fit_library_grid() -> void:
 
 ## Desktop shelf: two rows as tall as the shelf allows, filled column by column (top, bottom, next column), like a
 ## roster that scrolls sideways.
+## The wheel moves the shelf by about a card, eased in _library_shelf_step.
+func _library_shelf_wheel(event: InputEvent) -> void:
+	if not event is InputEventMouseButton or not event.pressed: return
+	var step := 0.0
+	match event.button_index:
+		MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_LEFT: step = -1.0
+		MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_RIGHT: step = 1.0
+	if step == 0.0: return
+	var limit := maxf(0.0, library_scroll.get_h_scroll_bar().max_value - library_scroll.size.x)
+	library_scroll_target = clampf(library_scroll_target + step * (library_card_width + 20.0) * 1.5, 0.0, limit)
+	library_pan_velocity = 0.0
+	library_scroll.accept_event()
+
+## Dragging the shelf: press anywhere on it, move more than a few pixels and it pans with the pointer; the press does not
+## then add the card it started on. Called from _input so it sees presses that land on cards.
+func _library_shelf_drag(event: InputEvent) -> void:
+	if mobile or page != "library" or not is_instance_valid(library_scroll) or not library_scroll.is_visible_in_tree(): return
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			if library_scroll.get_global_rect().has_point(event.position) and not is_instance_valid(overlay):
+				library_pan = {"start": event.position.x, "scroll": float(library_scroll.scroll_horizontal), "moving": false, "last": event.position.x, "time": Time.get_ticks_msec()}
+				library_panned = false
+		elif not library_pan.is_empty():
+			if library_pan.moving:
+				library_panned = true
+				get_viewport().set_input_as_handled()
+			library_pan = {}
+	elif event is InputEventMouseMotion and not library_pan.is_empty():
+		var moved: float = event.position.x - float(library_pan.start)
+		if not library_pan.moving and absf(moved) > 8.0: library_pan.moving = true
+		if library_pan.moving:
+			var limit := maxf(0.0, library_scroll.get_h_scroll_bar().max_value - library_scroll.size.x)
+			library_scroll_target = clampf(float(library_pan.scroll) - moved, 0.0, limit)
+			library_scroll.scroll_horizontal = int(library_scroll_target)
+			var now := Time.get_ticks_msec()
+			var span := maxf(1.0, float(now - int(library_pan.time)))
+			library_pan_velocity = lerpf(library_pan_velocity, -(event.position.x - float(library_pan.last)) / span * 1000.0, 0.5)
+			library_pan.last = event.position.x
+			library_pan.time = now
+
+## Eases the shelf towards its target and lets a released drag coast to a stop.
+func _library_shelf_step(delta: float) -> void:
+	if mobile or page != "library" or not is_instance_valid(library_scroll) or not library_pan.is_empty(): return
+	var limit := maxf(0.0, library_scroll.get_h_scroll_bar().max_value - library_scroll.size.x)
+	if absf(library_pan_velocity) > 20.0:
+		library_scroll_target = clampf(library_scroll_target + library_pan_velocity * delta, 0.0, limit)
+		library_pan_velocity *= exp(-5.0 * delta)
+	else: library_pan_velocity = 0.0
+	var current := float(library_scroll.scroll_horizontal)
+	if absf(library_scroll_target - current) > 0.5:
+		library_scroll.scroll_horizontal = int(round(lerpf(current, library_scroll_target, 1.0 - exp(-14.0 * delta))))
+
 func _fit_library_rows() -> void:
 	var gap := 20.0
 	# The shelf grows with its cards, so measure the room left on screen above the navigation bar instead.
@@ -1790,7 +1862,9 @@ func _restore_library_scroll(shelf: ScrollContainer, deck: ScrollContainer) -> v
 	await get_tree().process_frame
 	if not is_instance_valid(shelf) or not shelf.is_inside_tree() or shelf != library_scroll: return
 	if mobile: shelf.scroll_vertical = library_scroll_positions.x
-	else: shelf.scroll_horizontal = library_scroll_positions.x
+	else:
+		shelf.scroll_horizontal = library_scroll_positions.x
+		library_scroll_target = float(shelf.scroll_horizontal)
 	deck.scroll_vertical = library_scroll_positions.y
 	library_restoring = false
 
@@ -1813,7 +1887,8 @@ func _library_card_details_input(event: InputEvent, id: String) -> void:
 
 func _new_deck_dialog(first_card := "") -> void:
 	var panel := _modal("新建牌组")
-	var choices: Array = FactionCatalog.deck_choices(store.factions)
+	# Decks no longer choose a faction; only the main and ally sins.
+	var choices: Array = []
 	_label(panel,("01  选择阵营    /    02  牌组信息    /    03  选牌构筑") if not choices.is_empty() else "01  牌组信息    /    02  选牌构筑",12,MUTED)
 	var chosen := {"faction":""}
 	var tiles: Array = []
@@ -1847,7 +1922,7 @@ func _new_deck_dialog(first_card := "") -> void:
 	for i in SinCatalog.IDS.size():
 		primary.set_item_icon(i+1,SinCatalog.icon(SinCatalog.IDS[i]))
 		secondary.set_item_icon(i+1,SinCatalog.icon(SinCatalog.IDS[i]))
-	_label(panel,"大阵营限主罪孽，小阵营限副罪孽；无罪孽牌暂通用，可补足名额。",13,MUTED)
+	_label(panel,"选好主、副罪孽后，卡库只显示这两种罪孽的卡；无罪孽的卡通用，可补足名额。",13,MUTED)
 	var create := _button(panel, "开始选牌", func():
 		var name := title.text.strip_edges()
 		if name.is_empty(): _notify("请输入牌组名称。"); return
@@ -1965,6 +2040,8 @@ func _deck_sins_dialog() -> void:
 		var error: String=store.select_deck_sins(ids[primary.selected],ids[secondary.selected])
 		if not error.is_empty(): _notify(error); return
 		_close_modal()
+		# The library shows only the chosen sins' cards from now on.
+		if page=="library": _populate_library()
 	,true)
 
 func _deck_sin_text(primary: String, secondary: String) -> String:
@@ -2332,6 +2409,10 @@ func _populate_library() -> void:
 		if not library_kind.is_empty() and kind != library_kind and not library_kind in CardRuntime.definition_classes(store.display_definition(entry)): continue
 		if not library_rarity.is_empty() and DeckRules.rarity(spec) != library_rarity: continue
 		if not library_sin.is_empty() and (not SinCatalog.id_of(spec).is_empty() if library_sin=="none" else SinCatalog.id_of(spec)!=library_sin): continue
+		# Once the deck has its main and ally sins, other sins' cards are hidden (cards without a sin still show).
+		if library_sin.is_empty() and not store.main_sin.is_empty() and not store.ally_sin.is_empty():
+			var card_sin := SinCatalog.id_of(spec)
+			if not card_sin.is_empty() and card_sin != store.main_sin and card_sin != store.ally_sin: continue
 		if not library_faction.is_empty() and spec.get("faction_id", "") != library_faction: continue
 		if not store.shows_for_deck(spec): continue
 		# The player's own cards always show; catalog test cards wait for the 测试 switch.
@@ -2373,10 +2454,15 @@ func _populate_library() -> void:
 			column.custom_minimum_size.x = library_card_width
 			var face := CardScript.new()
 			face.spec = store.display_definition(entry)
-			face.drag_payload = {"type":"deck_add","card_id":id} if DeckRules.can_include(entry.definition) else {}
+			# Desktop: dragging pans the shelf instead of dragging the card into the (hidden) deck panel.
+			face.drag_payload = {"type":"deck_add","card_id":id} if DeckRules.can_include(entry.definition) and mobile else {}
 			face.art_id = str(entry.get("art", {}).get("id", ""))
 			face.pressed.connect(func():
 				if is_instance_valid(face) and face.is_inside_tree() and not face.ignore_touch_click():
+					# A drag that panned the shelf is not a click.
+					if library_panned:
+						library_panned = false
+						return
 					_library_add_card(id)
 					_library_show_detail(id)
 			,CONNECT_DEFERRED)
@@ -2700,6 +2786,7 @@ func _network_lobby() -> void:
 	_button(heading,"切换牌组",_saved_decks_dialog)
 	var body:=_hbox(content,16);body.name="TerminalBody";body.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	match terminal_tab:
+		"lobby": _terminal_lobby(body)
 		"online": _terminal_mode(body,"ONLINE","联网对战","和任何地方的对手对战：不需要同一局域网，也不用设置端口。建房后把 6 位房间号发给对手，对手输入房间号即可加入；观战可以跟随任意一方。","wifi",true)
 		"practice": _terminal_mode(body,"PRACTICE","练习场","用当前牌组和自己镜像对战，熟悉卡牌和连招。练习中按 F8 打开练习控制台，可以摸指定的牌、调整指挥点。","swords",false)
 		"lan": _terminal_mode(body,"LAN","局域网直连","同一网络下的设备直接连接，不经过服务器，不需要账户，适合线下聚会。双方需要使用相同版本。","monitor",false)
@@ -2715,9 +2802,9 @@ func _terminal_overview(body: HBoxContainer) -> void:
 	_spacer(inside,true)
 	_bh_account_row(inside)
 	var actions:=_hbox(inside,12)
-	for action in [["创建房间",_host_online,true],["加入房间",_online_join_dialog.bind(false),true],["观战",_online_join_dialog.bind(true),false]]:
+	for action in [["随机匹配",_random_match,true],["创建房间",_host_online,true],["加入房间",_online_join_dialog.bind(false),false],["观战",_online_join_dialog.bind(true),false]]:
 		var button:=_button(actions,action[0],action[1],action[2])
-		button.custom_minimum_size=Vector2(0 if mobile else 170,54);button.add_theme_font_size_override("font_size",19)
+		button.custom_minimum_size=Vector2(0 if mobile else 150,54);button.add_theme_font_size_override("font_size",19)
 		if mobile: button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var deck:=_terminal_tile(left,"DECK","出战牌组","light",1,func():_navigate("library"))
 	deck.custom_minimum_size.y=104 if not mobile else 88
@@ -2798,6 +2885,113 @@ func _terminal_entrance(tile: Control, order: int) -> void:
 		tween.tween_property(tile,"scale",Vector2.ONE,0.34).set_delay(0.05*order)
 	start.call_deferred()
 
+## 大厅: public rooms from the relay, refreshed every few seconds. Rooms waiting for an opponent can be joined, rooms
+## already playing can be watched. Creating a public room and random matching start here too.
+func _terminal_lobby(body: HBoxContainer) -> void:
+	var main_tile:=_terminal_tile(body,"LOBBY","联机大厅","dark",0)
+	main_tile.size_flags_horizontal=Control.SIZE_EXPAND_FILL;main_tile.size_flags_stretch_ratio=1.7;main_tile.glyph="search"
+	var inside:=_tile_body(main_tile,120 if not mobile else 96)
+	var actions:=_hbox(inside,12)
+	for action in [["创建公开房间",func():_host_online(true),true],["随机匹配",_random_match,true],["刷新",func():_render(),false]]:
+		var button:=_button(actions,action[0],action[1],action[2])
+		button.custom_minimum_size=Vector2(0 if mobile else 150,48)
+	var scroll:=ScrollContainer.new();scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;inside.add_child(scroll)
+	var list:=_vbox(scroll,8);list.name="LobbyRooms";list.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	_label(list,"正在读取大厅……",15,MUTED)
+	var refresh:=Timer.new();refresh.wait_time=5.0;refresh.autostart=true;list.add_child(refresh)
+	refresh.timeout.connect(func():_lobby_load(list))
+	_lobby_load(list)
+	var side:=_vbox(body,12);side.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var deck:=_terminal_tile(side,"DECK","出战牌组","light",1,func():_navigate("library"))
+	deck.size_flags_vertical=Control.SIZE_EXPAND_FILL;deck.count="%02d"%store.deck_ids.size();deck.count_caption="DECK / 40"
+	deck.note=store.deck_name;deck.title_size=34;deck.strip=true
+	var help:=_terminal_tile(side,"HOW","怎么玩","dark",2)
+	help.custom_minimum_size.y=150;help.title_size=30;help.note="公开房间会列在大厅里；随机匹配会自动配对一位对手"
+
+func _lobby_load(list: VBoxContainer) -> void:
+	var result: Dictionary = await BHAccount.fetch_json(self, LOBBY_URL)
+	if not is_instance_valid(list) or not list.is_inside_tree(): return
+	for child in list.get_children():
+		if not child is Timer: list.remove_child(child); child.queue_free()
+	if not result.ok or not result.data is Dictionary:
+		_text(list,str(result.get("error","大厅读取失败。")),15,GOLD)
+		return
+	var rooms: Array = result.data.get("rooms", []) if result.data.get("rooms") is Array else []
+	var waiting := int(result.data.get("waiting", 0))
+	_label(list,"%d 个公开房间%s" % [rooms.size(), (" · %d 人正在随机匹配" % waiting) if waiting > 0 else ""],13,MUTED)
+	if rooms.is_empty():
+		_text(list,"大厅里还没有公开房间。点「创建公开房间」开一个，或者「随机匹配」等一位对手。",15,Color("d5d9de"))
+		return
+	for room in rooms:
+		if not room is Dictionary: continue
+		var row:=PanelContainer.new();row.add_theme_stylebox_override("panel",ChaoUI.style(Color("ffffff12"),Color("ffffff22"),0,10));list.add_child(row)
+		var line:=_hbox(row,12)
+		var who:=_vbox(line,2);who.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		_label(who,str(room.get("title","")) if not str(room.get("title","")).is_empty() else "联网房间",17)
+		var host: Variant = room.get("host")
+		_label(who,"房主 %s · 房间号 %s · %s" % [str(host) if host is String else "游客", str(room.get("code","")), "对局中" if room.get("playing",false) else "等待对手"],13,MUTED)
+		var code := str(room.get("code",""))
+		if room.get("playing",false): _button(line,"观战",func():_join_room(code,true))
+		else: _button(line,"加入",func():_join_room(code,false),true)
+
+## Joins (or watches) a room by its code, as the 加入房间 dialog does.
+func _join_room(code: String, watch: bool) -> void:
+	if not _online_signed_in() or not _can_begin_match(): return
+	online_room_code = code
+	match_controller.account_token = BHAccount.token()
+	var err: int
+	if watch:
+		match_controller.commander_name = str(store.account_identity.get("display_name",store.settings.get("player_name","指挥官")))
+		err = match_controller.watch_online(code, 0)
+	else:
+		var deck := _prepare_match()
+		if deck.is_empty(): return
+		err = match_controller.join_online(code, deck.deck, deck.get("keyword_definitions", store.keyword_definitions))
+	if err != OK: _notify(("观战失败：" if watch else "加入失败：") + error_string(err)); return
+	_navigate("battle")
+
+## Random matching: wait in the relay's queue; whichever side the relay picks hosts a room, the other joins it.
+func _random_match() -> void:
+	if not _online_signed_in() or not _can_begin_match(): return
+	if _prepare_match().is_empty(): return
+	if is_instance_valid(matchmaker):
+		matchmaker.cancel(); matchmaker.queue_free()
+	matchmaker = preload("res://scripts/network/matchmaker.gd").new()
+	matchmaker.token = BHAccount.token()
+	matchmaker.protocol = match_controller.PROTOCOL
+	add_child(matchmaker)
+	var panel := _modal("随机匹配")
+	var status := _text(panel,"正在寻找对手……",16,Color("d5d9de"))
+	_text(panel,"找到对手后会自动开始，房间号不用手动输入。",13,MUTED)
+	var searcher: Node = matchmaker
+	_button(panel,"取消匹配",func():
+		if is_instance_valid(searcher): searcher.cancel()
+		_close_modal())
+	searcher.waiting.connect(func(paired: bool):
+		if is_instance_valid(status): status.text = "找到对手，正在建立房间……" if paired else "正在寻找对手……")
+	searcher.matched_host.connect(func():
+		var deck := _prepare_match()
+		if deck.is_empty():
+			searcher.cancel(); _close_modal(); return
+		match_controller.account_token = BHAccount.token()
+		var err: int = match_controller.host_online(deck.deck, deck.get("keyword_definitions", store.keyword_definitions))
+		if err != OK:
+			_notify("建房失败：" + error_string(err)); searcher.cancel(); _close_modal(); return
+		match_controller.multiplayer.multiplayer_peer.room_ready.connect(func(code: String):
+			if is_instance_valid(searcher): searcher.send_room(code))
+		_close_modal()
+		_navigate("battle"))
+	searcher.matched_join.connect(func(code: String):
+		_close_modal()
+		_join_room(code,false))
+	searcher.failed.connect(func(message: String):
+		if is_instance_valid(overlay): _close_modal()
+		_notify(message))
+	if searcher.start() != OK:
+		_close_modal()
+		_notify("无法连接匹配服务，请检查网络。")
+
 func _terminal_mode_pressed(id: String) -> void:
 	audio_system.sound("open")
 	match id:
@@ -2823,7 +3017,7 @@ func _terminal_bar(parent: Control) -> void:
 	var box:=StyleBoxFlat.new();box.bg_color=Color("1a1c20e8");box.border_width_top=1;box.border_color=Color("ffffff22")
 	box.content_margin_top=6;box.content_margin_bottom=6;bar.add_theme_stylebox_override("panel",box);parent.add_child(bar)
 	var row:=HBoxContainer.new();row.alignment=BoxContainer.ALIGNMENT_CENTER;row.add_theme_constant_override("separation",8 if mobile else 26);bar.add_child(row)
-	for mode in [["terminal","终端","house"],["online","联网对战","wifi"],["practice","练习","swords"],["lan","局域网","monitor"],["watch","观战","eye"],["record","战绩","chart-no-axes-column"]]:
+	for mode in [["terminal","终端","house"],["lobby","大厅","search"],["online","联网对战","wifi"],["practice","练习","swords"],["lan","局域网","monitor"],["watch","观战","eye"],["record","战绩","chart-no-axes-column"]]:
 		var active:bool=terminal_tab==mode[0]
 		var button:=Button.new();button.name="Mode_"+mode[0];button.flat=true;button.focus_mode=Control.FOCUS_NONE
 		button.icon=ChaoUI.icon(mode[2]);button.expand_icon=false;button.text=mode[1]
@@ -3108,12 +3302,14 @@ func _online_signed_in() -> bool:
 	_notify("联网对战需要先登录 BHworks 账户。")
 	return false
 
-func _host_online() -> void:
+## public: the room is listed in the online lobby while it waits for an opponent.
+func _host_online(public := false) -> void:
 	if not _online_signed_in(): return
 	var deck := _prepare_match()
 	if deck.is_empty(): return
 	match_controller.account_token = BHAccount.token()
-	var err: int = match_controller.host_online(deck.deck, deck.get("keyword_definitions", store.keyword_definitions))
+	var title := (BHAccount.account_name() + " 的房间") if public else ""
+	var err: int = match_controller.host_online(deck.deck, deck.get("keyword_definitions", store.keyword_definitions), public, title)
 	if err != OK: _notify("联网房间创建失败：" + error_string(err)); return
 	var announce := func(_code := ""):
 		var code: String = match_controller.online_code

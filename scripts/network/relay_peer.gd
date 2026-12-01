@@ -21,6 +21,9 @@ var token := ""
 var account_name := ""
 var _names: Dictionary = {}
 var room_code := ""
+## A new room is listed in the relay's public lobby (with this short title) while it waits for an opponent.
+var public_room := false
+var room_title := ""
 var _secret := ""
 var _protocol := ""
 var _hosting := false
@@ -83,6 +86,7 @@ func _poll() -> void:
 		if _hosting:
 			var hello := {"op": "host", "protocol": _protocol}
 			if not _secret.is_empty(): hello.merge({"room": room_code, "secret": _secret})
+			elif public_room: hello.merge({"public": true, "title": room_title.left(24)})
 			if not token.is_empty(): hello["token"] = token
 			_send_control(hello)
 		else:

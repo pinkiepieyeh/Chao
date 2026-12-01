@@ -147,7 +147,8 @@ static func file(entry: Dictionary, key: String) -> String:
 	if name.is_empty() or str(entry.get("root", "")).is_empty(): return ""
 	# Local test characters may point at a model kept wherever its licence allows; bundled ones stay in their folder.
 	var path := name if entry.get("local", false) and name.is_absolute_path() else str(entry.root).path_join(name)
-	return path if FileAccess.file_exists(path) else ""
+	# Exported builds keep imported images (portraits) only as resources, not as the original files.
+	return path if FileAccess.file_exists(path) or ResourceLoader.exists(path) else ""
 
 ## "framing" positions the Live2D model; "portrait_framing", when present, positions the static portrait instead.
 static func framing(entry: Dictionary, place: String, portrait := false) -> Dictionary:
