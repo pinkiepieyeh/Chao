@@ -6,7 +6,7 @@ Wants=network-online.target
 [Service]
 User=chao
 Group=chao
-ExecStart=/usr/bin/node /srv/chao/app/relay.mjs --port 24680 --auth http://127.0.0.1:8090/api/site/auth/verify --state /var/lib/chao-relay/stats.json
+ExecStart=/usr/bin/node /srv/chao/app/relay.mjs --port 24680 --auth http://127.0.0.1:8090/api/site/auth/verify --require-account --state /var/lib/chao-relay/stats.json
 StateDirectory=chao-relay
 Restart=always
 RestartSec=3

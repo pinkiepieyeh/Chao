@@ -1,4 +1,4 @@
-// Full online match through a local relay with BHworks accounts: two Godot processes log in with stand-in tokens,
+// Full online match through a local relay that requires BHworks accounts: two Godot processes log in with stand-in tokens,
 // play the tests/test_network.gd scenario (disconnect, resume, concede) and the relay must count the result.
 //   GODOT=<path to Godot console exe> node tests/run_relay_accounts.mjs
 import assert from 'node:assert/strict';
@@ -13,7 +13,7 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const godot = process.env.GODOT;
 if (!godot) throw new Error('set GODOT to the Godot console executable');
 const accounts = {'token-host': 'alice_host', 'token-client': 'bob_client'};
-const server = createRelay({limits: {...LIMITS, startEveryMs: 0}, trustProxy: false, verify: async token => accounts[token] ?? null, stats: createStats(null)});
+const server = createRelay({limits: {...LIMITS, startEveryMs: 0}, trustProxy: false, requireAccount: true, verify: async token => accounts[token] ?? null, stats: createStats(null)});
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const relay = `ws://127.0.0.1:${server.address().port}/relay`;
 const folder = mkdtempSync(join(tmpdir(), 'chao-relay-accounts-'));

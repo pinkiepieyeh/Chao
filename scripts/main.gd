@@ -181,7 +181,7 @@ func _ready() -> void:
 	match_controller.status_changed.connect(_match_status)
 	match_controller.account_invalid.connect(func():
 		BHAccount.clear()
-		_notify("BHworks 登录已失效（可能修改过密码），本局以游客身份联机。请重新登录。")
+		_notify("BHworks 登录已失效（可能修改过密码），请重新登录后再联网对战。")
 		if page == "network": _render()
 	)
 	_build_shell()
@@ -452,6 +452,8 @@ func _home() -> void:
 	var name_box:=_vbox(name_plate,0);name_plate.size_flags_horizontal=Control.SIZE_SHRINK_BEGIN
 	_label(name_box,str(store.account_identity.get("display_name",store.settings.get("player_name","指挥官"))),19)
 	ChaoUI.display(_label(name_box,"%s · %s"%[store.deck_name,_deck_sin_text(store.main_sin,store.ally_sin)],13),13,Color("9aa1a9"),false)
+	var bh_name:=BHAccount.account_name()
+	if not bh_name.is_empty(): _label(name_box,"BHworks · "+bh_name,13,GREEN)
 
 	var notice:=PanelContainer.new();notice.name="HomeNotice";hud.add_child(notice)
 	notice.add_theme_stylebox_override("panel",ChaoUI.slab(Color("0e1014d1"),Color.WHITE,16))
@@ -462,6 +464,18 @@ func _home() -> void:
 	var info:=CharacterCatalog.info()
 	ChaoUI.display(_label(who,str(info.get("title_en",str(info.name))).to_upper(),30),30)
 	var news:=_text(notice_box,_home_notice(),14,Color("e6e8eb"));news.max_lines_visible=2
+	# The unified BHworks account (xiangwu.cc): online play and the player's record need it, so the notice invites
+	# players who have not logged in yet. The panel grows upward to make room.
+	if bh_name.is_empty():
+		notice.grow_vertical=Control.GROW_DIRECTION_BEGIN
+		var divider:=ColorRect.new();divider.color=Color("ffffff30");divider.custom_minimum_size.y=1;notice_box.add_child(divider)
+		var invite:=_hbox(notice_box,8);invite.name="HomeAccount"
+		invite.add_child(ChaoUI.tag("BHWORKS 账户",ChaoUI.CYAN,ChaoUI.INK));invite.get_child(0).size_flags_vertical=Control.SIZE_SHRINK_CENTER
+		_label(invite,"在 xiangwu.cc 注册统一账户",18)
+		if not mobile: _text(notice_box,"联网对战和个人战绩都靠它；登录后在 xiangwu.cc 还能一站查看公告和更新消息。",13,Color("cfd3d8"))
+		var invite_actions:=_hbox(notice_box,8)
+		_button(invite_actions,"免费注册  ↗",func():OS.shell_open(BHAccount.REGISTER_URL),true)
+		_button(invite_actions,"已有账户，登录",_bh_login_dialog)
 	notice.gui_input.connect(func(event):
 		if event is InputEventMouseButton and event.pressed and (ClientUpdate.newer() or ClientUpdate.live2d_missing() or ClientUpdate.live2d_ready):settings_tab="about";_navigate("settings"))
 
@@ -474,7 +488,7 @@ func _home() -> void:
 	home_board=Control.new();home_board.name="HomeMenu";home_board.mouse_filter=Control.MOUSE_FILTER_IGNORE;home_board.size=Vector2(700,668);hud.add_child(home_board)
 	var latest:=store.latest_cards().size()
 	var tiles:=[
-		["battle",Rect2(0,0,700,200),{"en":"BATTLE","zh":"进入对战","count":"%02d"%store.deck_ids.size(),"count_caption":"DECK / 40","chip":"当前牌组","note":"%s · %s"%[store.deck_name,_deck_sin_text(store.main_sin,store.ally_sin)],"bar":true,"glyph":"swords","title_size":66},func():_navigate("network")],
+		["battle",Rect2(0,0,700,200),{"en":"BATTLE","zh":"联网对战","count":"%02d"%store.deck_ids.size(),"count_caption":"DECK / 40","chip":"当前牌组","note":"%s · %s"%[store.deck_name,_deck_sin_text(store.main_sin,store.ally_sin)],"bar":true,"glyph":"swords","title_size":66},func():_navigate("network")],
 		["library",Rect2(0,216,342,150),{"en":"LIBRARY","zh":"卡库与构筑","note":"%d 张卡牌"%latest,"glyph":"layers"},func():_navigate("library")],
 		["decks",Rect2(358,216,342,150),{"en":"DECKS","zh":"我的牌组","note":"%d 套 · 保存与切换"%store.local_decks.size(),"glyph":"save"},_saved_decks_dialog],
 		["workshop",Rect2(0,382,460,150),{"en":"WORKSHOP","zh":"创作工坊","note":"做卡、打包提交","kind":"cyan","glyph":"hammer"},func():_navigate("workshop")],
@@ -2471,35 +2485,46 @@ func _manual_keyword_dialog() -> void:
 
 func _network_lobby() -> void:
 	var heading:=_hbox(content);_spacer(heading)
-	_button(heading,"切换牌组",_saved_decks_dialog)
-	var row:=_hbox(content,20);row.size_flags_vertical=Control.SIZE_EXPAND_FILL
-	var side:=_vbox(row,18);side.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	var practice:=_panel(side);practice.size_flags_vertical=Control.SIZE_EXPAND_FILL
-	_label(practice,"练习场",27);_label(practice,"PRACTICE",11,GOLD)
-	_text(practice,store.deck_name+"  ·  %d / 40"%store.deck_ids.size(),15,MUTED)
-	_text(practice,"使用当前牌组进行镜像练习。",15,MUTED);_spacer(practice,true)
-	_button(practice,"开始练习",_start_solo,true)
-	_button(practice,"编辑当前牌组",func():_navigate("library"))
-	var online:=_panel(side);_label(online,"联网对战",21);_label(online,"ONLINE",11,GOLD)
-	_text(online,"通过 chao.xiangwu.cc 联机，不需要同一局域网，也不用设置端口。建房后把房间号告诉对手。",14,MUTED)
-	_bh_account_row(online)
-	var online_actions:=_hbox(online)
-	_button(online_actions,"创建房间",_host_online,true)
-	_button(online_actions,"加入房间",_online_join_dialog.bind(false))
-	_button(online_actions,"观战",_online_join_dialog.bind(true))
-	var lan:=_panel(side);_label(lan,"局域网",21);_button(lan,"直连设备",_lan_dialog)
 	if match_controller.mode!="menu":
-		_button(lan,"返回进行中的对局",func():_navigate("battle"))
+		_button(heading,"返回进行中的对局",func():_navigate("battle"),true)
+	_button(heading,"切换牌组",_saved_decks_dialog)
+	var side:=_vbox(content,18);side.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	# Online play is the main way to play; practice and LAN direct connect sit below it.
+	var online:=_panel(side)
+	if not mobile: online.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	var title:=_hbox(online,14)
+	var mark:=TextureRect.new();mark.texture=ChaoUI.icon("swords");mark.custom_minimum_size=Vector2(44,44);mark.expand_mode=TextureRect.EXPAND_IGNORE_SIZE;mark.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED;title.add_child(mark)
+	var titles:=_vbox(title,2)
+	_label(titles,"联网对战",34);_label(titles,"ONLINE · chao.xiangwu.cc",12,GOLD)
+	_text(online,"和任何地方的对手对战：不需要同一局域网，也不用设置端口。建房后把 6 位房间号发给对手，对手输入房间号即可加入。",16,MUTED)
+	_text(online,"出战牌组："+store.deck_name+"  ·  %d / 40"%store.deck_ids.size(),15,MUTED)
+	_spacer(online,true)
+	_bh_account_row(online)
+	var online_actions:=_hbox(online,12)
+	for action in [["创建房间",_host_online,true],["加入房间",_online_join_dialog.bind(false),true],["观战",_online_join_dialog.bind(true),false]]:
+		var button:=_button(online_actions,action[0],action[1],action[2])
+		button.custom_minimum_size=Vector2(0 if mobile else 176,56)
+		if mobile: button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		button.add_theme_font_size_override("font_size",20)
+	var lower:BoxContainer=_vbox(side,18) if mobile else _hbox(side,18)
+	var practice:=_panel(lower);practice.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	_label(practice,"练习场",21);_text(practice,"用当前牌组和自己镜像练习。",14,MUTED)
+	var practice_actions:=_hbox(practice)
+	_button(practice_actions,"开始练习",_start_solo)
+	_button(practice_actions,"编辑当前牌组",func():_navigate("library"))
+	var lan:=_panel(lower);lan.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	_label(lan,"局域网直连",21);_text(lan,"同一网络下的设备直接连接，不经过服务器。",14,MUTED)
+	_button(lan,"直连设备",_lan_dialog)
 
-## BHworks account line in the online panel: logged in, the relay shows the account name to the other players;
-## otherwise the player joins rooms as a guest.
+## BHworks account line in the online panel. Online rooms need a logged-in account with the game_access permission
+## (checked by the relay); the relay shows the account name to the other players.
 func _bh_account_row(parent: Control) -> void:
 	var row:=_hbox(parent,10)
 	var account:=BHAccount.account_name()
-	_text(row,("BHworks 账户：" + account) if not account.is_empty() else "未登录 · 以游客身份联机",14,GREEN if not account.is_empty() else MUTED)
+	_text(row,("BHworks 账户：" + account) if not account.is_empty() else "联网对战需要登录 BHworks 账户",14,GREEN if not account.is_empty() else GOLD)
 	_spacer(row)
 	if account.is_empty():
-		_button(row,"登录",_bh_login_dialog)
+		_button(row,"登录",_bh_login_dialog,true)
 		_button(row,"注册  ↗",func():OS.shell_open(BHAccount.REGISTER_URL))
 	else:
 		_button(row,"退出登录",func():
@@ -2510,7 +2535,7 @@ func _bh_account_row(parent: Control) -> void:
 
 func _bh_login_dialog() -> void:
 	var panel := _modal("登录 BHworks 账户")
-	_text(panel, "和地下城联机共用的账户。登录后联网对战会显示你的账号名；本机只保存登录凭证，不保存密码，30 天后需重新登录。", 14, MUTED)
+	_text(panel, "和地下城联机共用的账户。联网对战需要登录，对手会看到你的账号名；本机只保存登录凭证，不保存密码，30 天后需重新登录。", 14, MUTED)
 	_button(panel, "在浏览器中登录", _bh_browser_login, true)
 	_text(panel, "推荐：在 xiangwu.cc 网页上登录并确认，不用在游戏里输入密码。用 GitHub 登录 BHworks 的账户只能用这种方式。", 13, MUTED)
 	_label(panel, "或用账号密码登录", 16, MUTED)
@@ -2752,7 +2777,15 @@ func _prepare_match() -> Dictionary:
 	match_controller.headquarters=deck.headquarters
 	return deck
 
+## Online rooms need a BHworks account: without one the login dialog opens instead.
+func _online_signed_in() -> bool:
+	if not BHAccount.token().is_empty(): return true
+	_bh_login_dialog()
+	_notify("联网对战需要先登录 BHworks 账户。")
+	return false
+
 func _host_online() -> void:
+	if not _online_signed_in(): return
 	var deck := _prepare_match()
 	if deck.is_empty(): return
 	match_controller.account_token = BHAccount.token()
@@ -2767,6 +2800,7 @@ func _host_online() -> void:
 	_navigate("battle")
 
 func _online_join_dialog(watch: bool) -> void:
+	if not _online_signed_in(): return
 	var panel := _modal("联网观战" if watch else "加入联网房间")
 	_text(panel, "输入房主给你的 6 位房间号。" + ("观战不需要牌组，选择要跟随的一方：会看到这一方的手牌。" if watch else "双方需要使用相同版本。"), 15, MUTED)
 	var code := _line(panel, online_room_code, "房间号，例如 K7Q2MX")

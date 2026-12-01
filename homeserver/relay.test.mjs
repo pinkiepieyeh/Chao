@@ -4,7 +4,8 @@ import {after, test} from 'node:test';
 import {mkdtempSync, readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {createRelay, createStats, LIMITS} from './relay.mjs';
+import {createServer} from 'node:http';
+import {authVerifier, createRelay, createStats, LIMITS} from './relay.mjs';
 
 // Stand-in for the BHworks verify endpoint: two known tokens, one that cannot be checked.
 const accounts = {'token-alice': 'alice', 'token-bob': 'bob'};
@@ -17,8 +18,8 @@ const url = `ws://127.0.0.1:${server.address().port}/relay`;
 after(() => server.close());
 
 /** A test client: queues text (parsed) and binary messages and lets the test await the next one. */
-function client() {
-  const socket = new WebSocket(url);
+function client(target = url) {
+  const socket = new WebSocket(target);
   socket.binaryType = 'arraybuffer';
   const queue = [], waiters = [];
   const push = item => { const waiter = waiters.shift(); if (waiter) waiter(item); else queue.push(item); };
@@ -176,4 +177,68 @@ test('statistics: online count, counted matches and the per-account table', asyn
   assert.deepEqual(bob.recent.map(item => item.result), ['abandoned', 'win']);
   server.stats.flush();
   assert.equal(JSON.parse(readFileSync(statePath, 'utf8')).totals.finished, 1, 'statistics survive a restart');
+});
+
+test('login required: guests, refused tokens and accounts without game_access are turned away', async () => {
+  // A stand-in for the site's verify endpoint, so authVerifier's reading of game_access is tested too.
+  const site = createServer((request, response) => {
+    const token = new URL(request.url, 'http://x').searchParams.get('token');
+    const known = {'token-alice': {name: 'alice', game_access: true}, 'token-carol': {name: 'carol', game_access: false}, 'token-old': {name: 'olduser'}};
+    if (token === 'token-down') { response.writeHead(502); response.end(); return; }
+    response.writeHead(known[token] ? 200 : 401, {'content-type': 'application/json'});
+    response.end(JSON.stringify(known[token] ?? {error: 'invalid'}));
+  });
+  await new Promise(resolve => site.listen(0, '127.0.0.1', resolve));
+  const strict = createRelay({limits: {...LIMITS, helloMs: 500}, trustProxy: false, requireAccount: true,
+    verify: authVerifier(`http://127.0.0.1:${site.address().port}/verify`)});
+  await new Promise(resolve => strict.listen(0, '127.0.0.1', resolve));
+  const strictUrl = `ws://127.0.0.1:${strict.address().port}/relay`;
+  const open = async () => { const c = client(strictUrl); await c.open; return c; };
+  try {
+    const guest = await open();
+    guest.send({op: 'host', protocol: PROTOCOL});
+    assert.deepEqual(await guest.next(), {op: 'error', message: '联网对战需要先登录 BHworks 账户（旧版本请先更新游戏）。', code: 'login_required'});
+    const forged = await open();
+    forged.send({op: 'host', protocol: PROTOCOL, token: 'stolen'});
+    assert.equal((await forged.next()).code, 'auth_invalid');
+    const carol = await open();
+    carol.send({op: 'host', protocol: PROTOCOL, token: 'token-carol'});
+    assert.deepEqual(await carol.next(), {op: 'error', message: '账户没有联机权限。', code: 'no_permission'});
+    const host = await open();
+    host.send({op: 'host', protocol: PROTOCOL, token: 'token-alice'});
+    const hosted = await host.next();
+    assert.equal(hosted.name, 'alice');
+    const watcher = await open();
+    watcher.send({op: 'join', protocol: PROTOCOL, room: hosted.room});
+    assert.equal((await watcher.next()).code, 'login_required', 'watching needs an account too');
+    const carolJoin = await open();
+    carolJoin.send({op: 'join', protocol: PROTOCOL, room: hosted.room, token: 'token-carol'});
+    assert.equal((await carolJoin.next()).code, 'no_permission');
+    const old = await open();
+    old.send({op: 'join', protocol: PROTOCOL, room: hosted.room, token: 'token-old'});
+    assert.equal((await old.next()).name, 'olduser', 'a site that does not send game_access lets the account in');
+    await host.next();
+    const offline = await open();
+    offline.send({op: 'join', protocol: PROTOCOL, room: hosted.room, token: 'token-down'});
+    const fallback = await offline.next();
+    assert.deepEqual([fallback.op, fallback.name, fallback.auth], ['joined', null, 'unavailable'], 'while the site is down a player gets in as a guest');
+    await host.next();
+    for (const c of [offline, old, host]) c.socket.close();
+  } finally {
+    strict.close(); site.close();
+  }
+});
+
+test('without --require-account an account without game_access is still refused', async () => {
+  const lenient = createRelay({trustProxy: false, verify: async token => token === 'token-carol' ? {name: 'carol', gameAccess: false} : null});
+  await new Promise(resolve => lenient.listen(0, '127.0.0.1', resolve));
+  try {
+    const carol = client(`ws://127.0.0.1:${lenient.address().port}/relay`); await carol.open;
+    carol.send({op: 'host', protocol: PROTOCOL, token: 'token-carol'});
+    assert.equal((await carol.next()).code, 'no_permission');
+    const guest = client(`ws://127.0.0.1:${lenient.address().port}/relay`); await guest.open;
+    guest.send({op: 'host', protocol: PROTOCOL});
+    assert.equal((await guest.next()).op, 'hosted');
+    guest.socket.close();
+  } finally { lenient.close(); }
 });

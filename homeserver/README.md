@@ -41,7 +41,11 @@ curl https://chao.xiangwu.cc/relay/health
 
 ### BHworks 账户
 
-玩家可以在游戏里登录 BHworks 账户（和地下城联机共用，在 https://xiangwu.cc/account/ 注册）。游戏用账号名和密码向 `https://xiangwu.cc/api/site/auth/token` 换一个 30 天的令牌，本机只存令牌。建房和加入时把令牌发给中继，中继在本机调用 `http://127.0.0.1:8090/api/site/auth/verify` 校验（结果缓存 5 分钟），再把账号名告诉房主，房主的游戏用它替换玩家自填的昵称。令牌无效时回复 `auth: "invalid"`，游戏会清掉令牌，玩家以游客身份继续；校验服务连不上时回复 `auth: "unavailable"`，同样按游客处理。不登录也能用房间号联机。
+玩家可以在游戏里登录 BHworks 账户（和地下城联机共用，在 https://xiangwu.cc/account/ 注册）。游戏用账号名和密码向 `https://xiangwu.cc/api/site/auth/token` 换一个 30 天的令牌，本机只存令牌。建房和加入时把令牌发给中继，中继在本机调用 `http://127.0.0.1:8090/api/site/auth/verify` 校验（结果缓存 1 分钟，权限改动最多 1 分钟后生效），再把账号名告诉房主，房主的游戏用它替换玩家自填的昵称。
+
+服务以 `--require-account` 运行：建房、加入和观战都要登录，并且账户要有 BHworks 的「游戏获取」权限（verify 返回的 `game_access`；不带这个字段时视为有权限）。拒绝时中继发 `{op:"error", message, code}` 后断开，`code` 是 `login_required`（没登录）、`auth_invalid`（令牌失效，游戏会清掉令牌）或 `no_permission`（账户没有联机权限）。没有 game_access 的账户即使不加 `--require-account` 也会被拒绝。只有在主站校验服务连不上时（回复里带 `auth: "unavailable"`），中继才放玩家以游客身份进房，不记战绩。局域网对战不经过中继，不受影响。
+
+错误消息发出 300 毫秒后中继才关闭连接，消息也会写进关闭原因（关闭码 4000）：Godot 的 WebSocket 如果在同一次读取里同时收到消息和关闭帧，会丢掉消息。
 
 ### 统计接口
 

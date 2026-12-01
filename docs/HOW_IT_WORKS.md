@@ -61,7 +61,7 @@ flowchart TD
 
 ### 联网对战
 
-0.19.0 起，对战页的“联网对战”通过 homeserver 上的中继（`wss://chao.xiangwu.cc/relay`）联机：房主建房得到 6 位房间号，对手和观众凭房间号加入。对局逻辑和局域网完全相同，仍由房主的游戏裁定，中继只转发数据包。0.19.1 起可以在联网对战面板登录 BHworks 账户（xiangwu.cc，与地下城联机共用）：中继校验令牌后，对局里显示账号名，打完的对局计入 https://xiangwu.cc/chao/stats/ 的统计；不登录则以游客身份联机。账户代码在 `scripts/network/bh_account.gd`，只保存令牌，不保存密码。登录可以输入账号密码（`/api/site/auth/token`），也可以用浏览器登录：游戏向 `/api/site/auth/device/start` 申请登录码并打开 xiangwu.cc 的确认页，再按 `interval` 轮询 `/api/site/auth/device/poll` 拿令牌。巢战原来的账号系统随旧服务器一起停用，0.19.1 起游戏里只剩 BHworks 登录；“档案”页的个人战绩和全服统计改为读取中继的 `/relay/stats`（`scripts/ui/player_hub.gd`）。客户端实现是 `scripts/network/relay_peer.gd`（一个 `MultiplayerPeerExtension`），服务器在 `homeserver/`，见那里的 README。
+0.19.0 起，对战页的“联网对战”通过 homeserver 上的中继（`wss://chao.xiangwu.cc/relay`）联机：房主建房得到 6 位房间号，对手和观众凭房间号加入。对局逻辑和局域网完全相同，仍由房主的游戏裁定，中继只转发数据包。0.19.1 起可以在联网对战面板登录 BHworks 账户（xiangwu.cc，与地下城联机共用）：中继校验令牌后，对局里显示账号名，打完的对局计入 https://xiangwu.cc/chao/stats/ 的统计。0.19.2 起联网对战必须登录，账户还要有 BHworks 的「游戏获取」权限（game_access，在主站后台勾选），由中继检查；局域网对战不需要账户。对战页以联网对战为主，练习场和局域网直连放在下方；没登录时首页公告栏推荐在 xiangwu.cc 注册统一账户。账户代码在 `scripts/network/bh_account.gd`，只保存令牌，不保存密码。登录可以输入账号密码（`/api/site/auth/token`），也可以用浏览器登录：游戏向 `/api/site/auth/device/start` 申请登录码并打开 xiangwu.cc 的确认页，再按 `interval` 轮询 `/api/site/auth/device/poll` 拿令牌。巢战原来的账号系统随旧服务器一起停用，0.19.1 起游戏里只剩 BHworks 登录；“档案”页的个人战绩和全服统计改为读取中继的 `/relay/stats`（`scripts/ui/player_hub.gd`）。客户端实现是 `scripts/network/relay_peer.gd`（一个 `MultiplayerPeerExtension`），服务器在 `homeserver/`，见那里的 README。
 
 局域网房间可以观战（0.12.1 起）：在“局域网直连”里填房主地址后点“观战”，选择跟随房主或加入方。观战不需要牌组，每个房间最多 4 人；观众看到跟随一方的手牌，不能行动，房主会收到加入和离开的提示。实现在 `scripts/network/match_controller.gd`（`watch_game`、`_watch`），测试是 `tests/test_lan_watch.gd`，需要同时启动房主、观众和对手三个进程。
 

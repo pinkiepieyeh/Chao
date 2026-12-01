@@ -2,19 +2,22 @@
 // A match still runs on the host's own game exactly like a LAN match; the relay only passes the host's packets to the
 // other players and theirs to the host, so no port forwarding is needed. Rooms are named by a short code.
 // Players may log in with their BHworks account (xiangwu.cc): the relay checks the token and tells the host who joined;
-// without a token they play as guests. Matches are counted for the public statistics (/relay/stats).
-// Dependency-free (Node 18+): node relay.mjs [--port 24680] [--auth <verify URL>] [--state <stats.json>]
+// with --require-account only logged-in players may host, join or watch (a guest is let in only while the site cannot
+// answer). An account needs the BHworks game_access permission. Matches are counted for the public statistics.
+// Dependency-free (Node 18+): node relay.mjs [--port 24680] [--auth <verify URL>] [--require-account] [--state <stats.json>]
 //
 // Text frames carry JSON control messages, binary frames carry game packets:
 //   client -> relay  [int32le target][u8 channel][u8 mode][payload]   (from a guest the target is always the host)
 //   relay  -> client [int32le source][u8 channel][u8 mode][payload]
 // Control: {op:"host",protocol[,room,secret][,token]} -> {op:"hosted",room,secret,name[,auth]}
 //          {op:"join",protocol,room[,token]} -> {op:"joined",id,name[,auth]}
-//          relay -> host {op:"peer",id,name} / {op:"left",id}; host -> relay {op:"kick",id}; {op:"error",message}
+//          relay -> host {op:"peer",id,name} / {op:"left",id}; host -> relay {op:"kick",id}; {op:"error",message[,code]}
+//          code: "login_required" (no account), "auth_invalid" (forget the token, log in again), "no_permission".
 //          host -> relay {op:"start",opponent:id} when a match begins, {op:"end",winner:0|1|2[,turns]} when it ends
 //          (0 the host won, 1 the opponent won, 2 draw).
 //   name is the verified account name, or null for a guest. auth is "invalid" when the token was refused (the client
-//   should forget it) or "unavailable" when it could not be checked; either way the player continues as a guest.
+//   should forget it) or "unavailable" when it could not be checked. Without --require-account both continue as a
+//   guest; with it "invalid" is refused and "unavailable" continues as a guest.
 // HTTP: /relay/health, /relay/stats (public summary) and /relay/stats/player/<name> (one account, for the game's profile).
 import {createServer} from 'node:http';
 import {createHash, randomBytes, randomInt} from 'node:crypto';
@@ -32,7 +35,7 @@ export const LIMITS = {
   bytesPerSecond: 8 * 1024 * 1024,
   framesPerSecond: 600,
   verifyMs: 4000,                 // account check against the BHworks site
-  tokenCacheMs: 5 * 60 * 1000,
+  tokenCacheMs: 60 * 1000,        // also how long a changed game_access permission may take to apply
   startEveryMs: 20000,            // a room may begin a counted match at most this often
 };
 const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -41,22 +44,23 @@ const NAME = /^[A-Za-z0-9_]{3,16}$/;
 const DAY = new Intl.DateTimeFormat('en-CA', {timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit'});
 const today = (at = Date.now()) => DAY.format(new Date(at));
 
-/** Checks a BHworks token: resolves to the account name, to null for a refused token, and throws when it cannot tell. */
+/** Checks a BHworks token: resolves to {name, gameAccess}, to null for a refused token, and throws when it cannot tell.
+ *  gameAccess is the account's game_access permission (true when the site does not send it). */
 export function authVerifier(url, {timeoutMs = LIMITS.verifyMs, cacheMs = LIMITS.tokenCacheMs} = {}) {
   const cache = new Map();
   return async token => {
     const hit = cache.get(token);
-    if (hit && Date.now() - hit.at < cacheMs) return hit.name;
+    if (hit && Date.now() - hit.at < cacheMs) return hit.account;
     const response = await fetch(`${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`, {signal: AbortSignal.timeout(timeoutMs)});
-    let name = null;
+    let account = null;
     if (response.ok) {
       const body = await response.json().catch(() => ({}));
       if (!NAME.test(String(body?.name ?? ''))) throw new Error('verify answered without a valid name');
-      name = body.name;
+      account = {name: body.name, gameAccess: body.game_access !== false};
     } else if (response.status !== 401 && response.status !== 403) throw new Error(`verify HTTP ${response.status}`);
     if (cache.size >= 5000) cache.clear();
-    cache.set(token, {name, at: Date.now()});
-    return name;
+    cache.set(token, {account, at: Date.now()});
+    return account;
   };
 }
 
@@ -136,7 +140,8 @@ export function createStats(path, log = () => {}) {
   };
 }
 
-export function createRelay({limits = LIMITS, log = () => {}, trustProxy = true, verify = null, stats = createStats(null)} = {}) {
+export function createRelay({limits = LIMITS, log = () => {}, trustProxy = true, verify = null, requireAccount = false,
+  stats = createStats(null)} = {}) {
   const rooms = new Map();          // code -> {code, secret, protocol, host: conn|null, peers: Map<id, conn>, hostLeftAt, touched, match, lastStart}
   const perAddress = new Map();     // address -> open connections
   const created = new Map();        // address -> [timestamps]
@@ -177,12 +182,23 @@ export function createRelay({limits = LIMITS, log = () => {}, trustProxy = true,
     if (!verify) { conn.auth = 'unavailable'; return; }
     if (token.length > 512) { conn.auth = 'invalid'; return; }
     try {
-      const name = await verify(token);
-      if (name) conn.name = name; else conn.auth = 'invalid';
+      const verified = await verify(token);
+      // A verifier may also resolve to the bare name (tests): that account has game_access.
+      const found = typeof verified === 'string' ? {name: verified, gameAccess: true} : verified;
+      if (found?.name) { conn.name = found.name; conn.gameAccess = found.gameAccess !== false; } else conn.auth = 'invalid';
     } catch (error) {
       conn.auth = 'unavailable';
       log(`account check failed: ${error.message}`);
     }
+  }
+
+  /** Who may use the relay: an account with game_access; a guest only without --require-account or while the
+   *  site cannot be asked. Returns [message, code] for a refusal. */
+  function refusal(conn) {
+    if (conn.name && !conn.gameAccess) return ['账户没有联机权限。', 'no_permission'];
+    if (!requireAccount || conn.name || conn.auth === 'unavailable') return null;
+    if (conn.auth === 'invalid') return ['BHworks 登录已失效，请重新登录后再联网对战。', 'auth_invalid'];
+    return ['联网对战需要先登录 BHworks 账户（旧版本请先更新游戏）。', 'login_required'];
   }
 
   function closeRoom(room, reason) {
@@ -197,6 +213,11 @@ export function createRelay({limits = LIMITS, log = () => {}, trustProxy = true,
     if (!message || typeof message !== 'object') return conn.fail('无效的请求。');
     const protocol = String(message.protocol ?? '');
     if (!/^frontline-lan-\d{1,4}$/.test(protocol)) return conn.fail('客户端版本不支持联机，请更新游戏。');
+    const refused = refusal(conn);
+    if (refused) {
+      if (refused[1] === 'no_permission') log(`refused ${conn.name}: no game_access`);
+      return conn.fail(...refused);
+    }
     if (message.op === 'host') {
       if (message.room !== undefined) {
         const room = rooms.get(String(message.room).toUpperCase());
@@ -385,8 +406,8 @@ export function createRelay({limits = LIMITS, log = () => {}, trustProxy = true,
 class Connection {
   constructor(socket, address, limits, handlers) {
     this.socket = socket; this.address = address; this.limits = limits; this.handlers = handlers;
-    this.buffer = Buffer.alloc(0); this.fragments = []; this.fragmentOp = 0; this.closed = false;
-    this.room = null; this.id = 0; this.name = null; this.auth = ''; this.greeting = false;
+    this.buffer = Buffer.alloc(0); this.fragments = []; this.fragmentOp = 0; this.closed = false; this.failing = false;
+    this.room = null; this.id = 0; this.name = null; this.gameAccess = false; this.auth = ''; this.greeting = false;
     this.window = {at: Date.now(), bytes: 0, frames: 0};
     socket.on('data', chunk => this.receive(chunk));
     socket.on('close', () => this.finish());
@@ -398,7 +419,7 @@ class Connection {
 
   receive(chunk) {
     this.buffer = this.buffer.length ? Buffer.concat([this.buffer, chunk]) : chunk;
-    while (!this.closed) {
+    while (!this.closed && !this.failing) {
       if (this.buffer.length < 2) return;
       const first = this.buffer[0], second = this.buffer[1];
       const fin = (first & 0x80) !== 0, op = first & 0x0f, masked = (second & 0x80) !== 0;
@@ -455,13 +476,23 @@ class Connection {
   text(message) { this.frame(0x1, Buffer.from(JSON.stringify(message), 'utf8')); }
   binary(data) { this.frame(0x2, data); }
 
-  fail(message) {
-    if (this.closed) return;
-    if (message) this.text({op: 'error', message});
-    const reason = Buffer.alloc(2); reason.writeUInt16BE(message ? 4000 : 1000, 0);
-    this.frame(0x8, reason);
-    this.socket.end();
-    this.finish();
+  fail(message, code = '') {
+    if (this.closed || this.failing) return;
+    this.failing = true;
+    if (message) this.text({op: 'error', message, ...(code ? {code} : {})});
+    const close = () => {
+      if (this.closed) return;
+      // The message goes in the close reason too, cut to the 123 bytes a close frame allows.
+      let text = message;
+      while (Buffer.byteLength(text) > 123) text = text.slice(0, -1);
+      const reason = Buffer.concat([Buffer.alloc(2), Buffer.from(text, 'utf8')]);
+      reason.writeUInt16BE(message ? 4000 : 1000, 0);
+      this.frame(0x8, reason);
+      this.socket.end();
+      this.finish();
+    };
+    // Godot drops a text frame that arrives in the same read as the close frame, so the close follows a moment later.
+    if (message) setTimeout(close, 300).unref(); else close();
   }
 
   finish() {
@@ -479,7 +510,8 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
   const log = message => console.log(new Date().toISOString(), message);
   const auth = option('--auth', '');
   const stats = createStats(option('--state', ''), log);
-  const server = createRelay({log, stats, verify: auth ? authVerifier(auth) : null});
-  server.listen(port, '127.0.0.1', () => console.log(`relay listening on 127.0.0.1:${port}${auth ? ' (accounts on)' : ''}`));
+  const requireAccount = process.argv.includes('--require-account');
+  const server = createRelay({log, stats, requireAccount, verify: auth ? authVerifier(auth) : null});
+  server.listen(port, '127.0.0.1', () => console.log(`relay listening on 127.0.0.1:${port}${auth ? ' (accounts on)' : ''}${requireAccount ? ' (login required)' : ''}`));
   for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => { try { stats.flush(); } finally { process.exit(0); } });
 }

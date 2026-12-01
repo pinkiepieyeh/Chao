@@ -3,18 +3,19 @@ extends MultiplayerPeerExtension
 ## Online rooms through the homeserver relay (homeserver/relay.mjs). It behaves like ENetMultiplayerPeer for
 ## match_controller: the host is peer 1 and runs the match, guests talk only to the host. The relay forwards packets
 ## and never sees or changes the game rules; WebSocket keeps every packet reliable and in order.
-## With a BHworks token the relay reports the verified account names; without one the player is a guest.
+## Rooms need a BHworks token (the relay checks it and the game_access permission) and report the verified account
+## names; only while the account site cannot be reached does the relay let a player in as a guest.
 
 const URL := "wss://chao.xiangwu.cc/relay"
 const BUFFER := 8 * 1024 * 1024
 
 signal room_ready(code: String)
 signal relay_error(message: String)
-## The relay refused the stored BHworks token (expired or the password changed); the player continues as a guest.
+## The relay refused the stored BHworks token (expired or the password changed); the player must log in again.
 signal auth_invalid
 
 var url := URL
-## BHworks token sent with the hello, empty for a guest.
+## BHworks token sent with the hello.
 var token := ""
 ## Verified account name of this player, empty for a guest.
 var account_name := ""
@@ -36,6 +37,8 @@ var _refusing := false
 var _greeted := false
 var _reclaim_until := 0.0
 var _retry_at := 0.0
+## An error message from the relay was already passed on for this connection.
+var _reported := false
 
 ## Opens a new room; room_ready reports its code.
 func host(protocol: String) -> Error:
@@ -58,6 +61,7 @@ func _open() -> Error:
 	_socket.outbound_buffer_size = BUFFER
 	_socket.max_queued_packets = 8192
 	_greeted = false
+	_reported = false
 	var error := _socket.connect_to_url(url, TLSOptions.client())
 	# A host reclaiming its room stays connected for match_controller while the relay comes back.
 	if not (_hosting and not _secret.is_empty()): _status = MultiplayerPeer.CONNECTION_CONNECTING if error == OK else MultiplayerPeer.CONNECTION_DISCONNECTED
@@ -94,6 +98,10 @@ func _poll() -> void:
 			if not _hosting and source != 1: continue
 			_incoming.append([data.slice(6), source, data[4], data[5]])
 	if state == WebSocketPeer.STATE_CLOSED and _status != MultiplayerPeer.CONNECTION_DISCONNECTED:
+		# The relay repeats its error in the close reason (code 4000) in case the error message was not read.
+		if not _reported and _socket.get_close_code() == 4000 and not _socket.get_close_reason().is_empty():
+			_reported = true
+			relay_error.emit(_socket.get_close_reason())
 		_lost()
 
 func _control(message: Variant) -> void:
@@ -132,6 +140,11 @@ func _control(message: Variant) -> void:
 			_names.erase(id)
 			if _peers.erase(id): peer_disconnected.emit(id)
 		"error":
+			# The relay refused the stored token outright (rooms need a valid account).
+			if str(message.get("code", "")) == "auth_invalid" and not token.is_empty():
+				token = ""
+				auth_invalid.emit()
+			_reported = true
 			relay_error.emit(str(message.get("message", "联机服务出错")))
 
 ## Host only: the verified account name of a guest, empty for a guest without an account.
