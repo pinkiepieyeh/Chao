@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {mkdtemp, readFile, writeFile, rm} from 'node:fs/promises';
+import {readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -274,6 +275,68 @@ for(const x of [1,3,10,11]){
  add('0180/draw-prefix',order([{op:'draw',player:'owner',amount:1,filter:{prefix:'异想体'}}]));
  add('0180/transform-keep',{...order([{op:'transform',target:'chosen',token_id:'f',inherit:'none',keep_state:true}],{side:'ally',row:'any',prefix:'员工'}),tokens:[tok('f','E.G.O. 形态')]});
  add('0180/trigger-accident',{...base('unit'),abilities:[{trigger:'own_accident_resolved',effects:[{op:'draw',player:'owner',amount:1}]}]});
+ // 0.20.2: #188 swap two selected units, #189 granted return_to_hand, #185 grant_ability summoned + triggers,
+ // #186 granted template keywords, #187 death-event queries and summon row trigger_unit, #193 side-free counter events.
+ const two=(extra={})=>({op:'select_units',side:'ally',min:2,max:2,...extra});
+ const swap={op:'swap_position',target:'selected_units',with:'each_other'};
+ for(const [name,effects] of Object.entries({
+  ok:[two(),swap],any_same:[two({side:'any',same_controller:true}),swap],any:[two({side:'any'}),swap],enemy:[two({side:'enemy'}),swap],
+  one_two:[two({min:1}),swap],three:[two({min:3,max:3}),swap],missing:[swap],self_with:[two(),{...swap,with:'self'}],
+  random:[two({random:true,same_controller:true,side:'any'}),swap],flag_false:[two({side:'any',same_controller:false}),swap],
+ }))add('0202/swap/'+name,order(effects));
+ add('0202/swap/chosen-each',order([{op:'swap_position',target:'chosen',with:'each_other'}],{side:'ally',row:'any'}));
+ add('0202/swap/unit-self',{...base('unit'),abilities:[{trigger:'on_play',effects:[two(),swap]}]});
+ const grant=(target,trigger,effects,duration='battle')=>({op:'grant_ability',target,duration,ability:{trigger,effects}});
+ const plus={op:'modify_stats',target:'self',attack_delta:2,health_delta:0,duration:'battle'};
+ for(const trigger of ['after_attacked','own_unit_died','enemy_unit_died','own_turn_end','on_death'])for(const effect of [plus,{op:'return_to_hand',target:'self'},{op:'return_to_hand',target:'random_enemy_unit'},{op:'return_to_hand',target:'chosen'},{op:'return_to_hand',target:'self',cost_delta:-1,duration:'hand'},{op:'return_to_hand',target:'all_enemy_units',unit_filter:{unit_classes:['tank']}}]){
+  add(`0202/grant/chosen/${trigger}/${JSON.stringify(effect)}`,order([grant('chosen',trigger,[effect])],{side:'ally',row:'any'}));
+  add(`0202/grant/summoned/${trigger}/${JSON.stringify(effect)}`,{...order([{op:'summon',token_id:'t',amount:1,row:'support'},grant('summoned',trigger,[effect])]),tokens:[tok('t','衍生')]});
+ }
+ add('0202/grant/summoned-missing',order([grant('summoned','after_attacked',[plus])]));
+ const registered=['standard_shelter','standard_charge'].map(n=>JSON.parse(readFileSync(new URL(`registered/${n}.json`,docsURL),'utf8')));
+ const firstStrike={schema_version:'1.0.0',ruleset_version:'frontline-1',id:'custom.kw_ab3b1c9d84cf4551a485',version:1,name:'先攻',aliases:[],description:'主动攻击时先结算战斗伤害。',parameters:{},implementation:{kind:'template',abilities:[{trigger:'on_play',effects:[{op:'set_combat_priority',target:'self',applies_to:'attack',duration:'battle'}]}]}};
+ const withKeywords=[...keywords,...registered,firstStrike];
+ const shelter=(extra={})=>({op:'grant_keyword',target:'summoned',keyword_id:'standard.shelter',keyword_version:1,params:{n:2},duration:'battle',...extra});
+ const summonT={op:'summon',token_id:'t',amount:1,row:'support'};
+ for(const [name,extra] of Object.entries({
+  ok:{},n10:{params:{n:10}},n11:{params:{n:11}},n0:{params:{n:0}},none:{params:{}},missing:{params:undefined},extra:{params:{n:2,x:1}},text:{params:{n:'two'}},
+  turn:{duration:'end_of_turn'},match:{duration:'match'},v2:{keyword_version:2},unknown:{keyword_id:'standard.nope'},charge:{keyword_id:'standard.charge',params:{n:3}},
+  first:{keyword_id:'custom.kw_ab3b1c9d84cf4551a485',params:{}},first_turn:{keyword_id:'custom.kw_ab3b1c9d84cf4551a485',params:{},duration:'end_of_turn'},
+  bad_id:{keyword_id:'other.shelter'},core_params:{keyword_id:'core.guard',keyword_version:2,params:{n:1}},core_empty:{keyword_id:'core.guard',keyword_version:2,params:{}},
+  filter:{unit_filter:{unit_classes:['tank']}},
+ }))for(const [target,lead] of [['summoned',[summonT]],['all_friendly_units',[]],['chosen',[]],['self',[]]]){
+  const effect=shelter({...extra,target});if(effect.params===undefined)delete effect.params;
+  add(`0202/keyword/${target}/${name}`,{...order([...lead,effect],target==='chosen'?{side:'ally',row:'any'}:null),tokens:[tok('t','衍生')],kind:target==='self'?'unit':'order',...(target==='self'?{unit_class:'artillery',operation_cost:1,attack:2,health:4,appearance:{emblem:'artillery'},abilities:[{trigger:'after_attack',effects:[effect]}]}:{})},withKeywords);
+ }
+ add('0202/keyword/aura',{...base('unit'),abilities:[{trigger:'while_active',effects:[shelter({target:'all_friendly_units'})]}]},withKeywords);
+ add('0202/keyword/schedule',order([{op:'schedule',trigger:'next_own_turn_start',effects:[shelter({target:'all_friendly_units'})]}]),withKeywords);
+ add('0202/keyword/choice',order([{op:'choose_effect',options:[{label:'甲',effects:[shelter({target:'all_friendly_units'})]},{label:'乙',effects:[{op:'draw',player:'owner',amount:1}]}]}]),withKeywords);
+ for(const target of ['summoned','chosen'])for(const op of [{op:'modify_stacks',stack:'庇护',amount:2,duration:'battle'},{op:'set_stacks',stack:'庇护',amount:2,duration:'battle'},{op:'set_combat_priority',applies_to:'attack',duration:'battle'},{op:'set_attack_limit',attacks:2,duration:'battle'}])
+  add(`0202/summoned-target/${target}/${op.op}`,{...order(target==='summoned'?[summonT,{...op,target}]:[{...op,target}],target==='chosen'?{side:'ally',row:'any'}:null),tokens:[tok('t','衍生')]});
+ add('0202/summoned-target/missing',order([{op:'modify_stacks',target:'summoned',stack:'庇护',amount:2,duration:'battle'}]));
+ const died=(trigger,premise,effects,extra={})=>({...base('unit'),tokens:[tok('w','狼灵')],abilities:[{trigger,...(premise?{premise}:{}),effects,...extra}]});
+ const wolf={op:'summon',token_id:'w',amount:1,row:'trigger_unit'};
+ const draw1={op:'draw',player:'owner',amount:1};
+ for(const trigger of ['own_unit_died','enemy_unit_died','on_death','on_play','after_attacked','own_unit_deployed']){
+  add(`0202/died/${trigger}/summon`,died(trigger,null,[wolf]));
+  add(`0202/died/${trigger}/summon-hq`,died(trigger,null,[{...wolf,position:'beside_hq'}]));
+  add(`0202/died/${trigger}/matches`,died(trigger,{test:'unit_matches',target:'trigger_unit',filter:{unit_classes:['tank']}},[draw1]));
+  add(`0202/died/${trigger}/side`,died(trigger,{test:'unit_side',target:'trigger_unit',side:'ally'},[draw1]));
+  add(`0202/died/${trigger}/stat`,died(trigger,{test:'compare',left:{unit_stat:{target:'trigger_unit',stat:'attack'}},cmp:'gte',right:3},[draw1]));
+  add(`0202/died/${trigger}/read`,died(trigger,null,[{op:'modify_stats',target:'self',attack_delta:{unit_stat:{target:'trigger_unit',stat:'base_attack'}},health_delta:0,duration:'battle'}]));
+  add(`0202/died/${trigger}/target`,died(trigger,null,[{op:'damage',target:'trigger_unit',amount:1}]));
+ }
+ add('0202/died/scheduled',died('own_unit_died',null,[{op:'schedule',trigger:'next_own_turn_start',effects:[wolf]}]));
+ add('0202/died/field',{...base('field'),unit_class:null,tokens:[tok('w','狼灵')],appearance:{emblem:'field'},abilities:[{trigger:'own_unit_died',premise:{test:'unit_matches',target:'trigger_unit',filter:{unit_classes:['tank']}},effects:[wolf]}]});
+ const counter=(counter_trigger,counter_filter,effects,extra={})=>({...base('counter'),appearance:{emblem:'counter'},counter_trigger,...(counter_filter===undefined?{}:{counter_filter}),abilities:[{trigger:'on_reveal',effects,...extra}]});
+ const events=['unit_deployed','unit_entered_hand','unit_moved','unit_attacks','unit_attacked','unit_died','unit_ability_triggered','unit_liberated','unit_retreated','order_played','order_entered_hand','counter_placed','counter_entered_hand','field_played','field_entered_hand','field_ability_triggered','unit_attack_changed','enemy_order_played','enemy_unit_deployed','unit_exploded'];
+ for(const event of events){
+  for(const [name,filter] of Object.entries({none:undefined,nul:null,own:{side:'own'},enemy:{side:'enemy'},any:{side:'any'},front:{row:'front'},support:{side:'enemy',row:'support'},up:{direction:'up'},down_any:{direction:'any',side:'own'}}))add(`0202/counter/${event}/${name}`,counter(event,filter,[draw1]));
+  for(const [name,effects] of Object.entries({cancel:[{op:'cancel_action'}],redirect:[{op:'redirect_attack',target:'random_friendly_unit'}],trigger:[{op:'damage',target:'trigger_unit',amount:1}],attack_target:[{op:'damage',target:'attack_target',amount:1}],grant_trigger:[{op:'grant_action',target:'random_friendly_unit',action:'attack',attack_target:'trigger_unit'}]}))add(`0202/counter/${event}/effect/${name}`,counter(event,undefined,effects));
+  add(`0202/counter/${event}/premise`,counter(event,undefined,[draw1],{premise:{test:'unit_matches',target:'trigger_unit',filter:{unit_classes:['tank']}}}));
+  add(`0202/counter/${event}/read`,counter(event,undefined,[{op:'damage',target:'random_enemy_unit',amount:{unit_stat:{target:'trigger_unit',stat:'attack'}}}]));
+  add(`0202/counter/${event}/mixed`,counter([event==='enemy_unit_deployed'?'unit_died':'enemy_unit_deployed',event],{side:'enemy'},[draw1]));
+ }
 }
 const dir = await mkdtemp(join(tmpdir(), 'frontline-mechanics-parity-'));
 try {

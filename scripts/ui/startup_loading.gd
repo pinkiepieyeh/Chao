@@ -174,7 +174,9 @@ func _build_title() -> void:
 	var links := HBoxContainer.new(); links.name = "Links"; links.add_theme_constant_override("separation", 8); _title.add_child(links)
 	_chip(links, "账户", false).pressed.connect(_account)
 	_chip(links, "公告", false).pressed.connect(func(): OS.shell_open(NOTICE_URL))
-	_chip(links, "设置", false).pressed.connect(func(): settings_requested.emit())
+	_chip(links, "设置", false).pressed.connect(func():
+		if login_required() and BHAccount.account_name().is_empty(): account_requested.emit()
+		else: settings_requested.emit())
 	_version_labels.append(_plain(_title, "Ver " + ClientUpdate.current_version, 12, Color(1, 1, 1, 0.6)))
 
 func _build_link() -> void:
@@ -257,7 +259,14 @@ func _switch(next: String) -> void:
 func _to_title() -> void:
 	_switch("title")
 
+## Released builds require a BHworks login before entering the game (source runs and tests skip it).
+static func login_required() -> bool:
+	return OS.has_feature("template") or OS.get_environment("CHAO_REQUIRE_LOGIN") == "1"
+
 func _to_link() -> void:
+	if login_required() and BHAccount.account_name().is_empty():
+		account_requested.emit()
+		return
 	_switch("link")
 
 func _account() -> void:
@@ -268,7 +277,7 @@ func _refresh_account() -> void:
 	var name := BHAccount.account_name()
 	if name == _account_seen: return
 	_account_seen = name
-	_account_label.text = ("BHworks · " + name) if not name.is_empty() else "BHworks · 未登录（点此登录，联网对战需要）"
+	_account_label.text = ("BHworks · " + name) if not name.is_empty() else ("BHworks · 未登录 · 登录后才能进入游戏" if login_required() else "BHworks · 未登录（点此登录，联网对战需要）")
 
 func _unhandled_input(event: InputEvent) -> void:
 	if phase == "title" and not _fading and event is InputEventKey and event.pressed and event.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:

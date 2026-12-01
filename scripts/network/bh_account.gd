@@ -5,6 +5,8 @@ extends RefCounted
 
 const SITE := "https://xiangwu.cc"
 const TOKEN_URL := SITE + "/api/site/auth/token"
+## Where password login posts; tests point it at a local stand-in.
+static var token_url := TOKEN_URL
 ## Browser login (device code flow, see the BHworks DEVICE_LOGIN notes): works for password and GitHub accounts.
 const DEVICE_START_URL := SITE + "/api/site/auth/device/start"
 const DEVICE_POLL_URL := SITE + "/api/site/auth/device/poll"
@@ -105,18 +107,26 @@ static func _adopt(data: Dictionary, fallback_name: String) -> Dictionary:
 	if not save(account, data.token, data.get("expires")): return {"ok": false, "error": "无法保存登录状态。"}
 	return {"ok": true, "name": account}
 
-## Exchanges name and password for a 30-day token. Returns {ok, name} or {ok: false, error}.
-static func login(parent: Node, name: String, password: String) -> Dictionary:
+## Exchanges name and password for a 30-day token. Returns {ok, name} or {ok: false, error, code}.
+## Accounts with two-step verification also need totp (6 digits) or a recovery_code; without one the site answers
+## code "totp_required", a wrong one "totp_invalid", too many tries "totp_rate_limited".
+static func login(parent: Node, name: String, password: String, totp := "", recovery_code := "") -> Dictionary:
 	name = name.strip_edges()
 	if not valid_name(name): return {"ok": false, "error": "账号名是 3～16 个英文字母、数字或下划线。"}
 	if password.is_empty(): return {"ok": false, "error": "请输入密码。"}
-	var response: Dictionary = await _post_json(parent, TOKEN_URL, {"name": name, "password": password})
+	var body := {"name": name, "password": password}
+	totp = totp.replace(" ", "").strip_edges()
+	recovery_code = recovery_code.strip_edges()
+	if not totp.is_empty(): body["totp"] = totp
+	elif not recovery_code.is_empty(): body["recovery_code"] = recovery_code
+	var response: Dictionary = await _post_json(parent, token_url, body)
 	if not response.sent: return {"ok": false, "error": "无法连接 xiangwu.cc，请检查网络。"}
 	var data: Variant = response.data
 	if response.code == 200 and data is Dictionary: return _adopt(data, name)
+	var code := str(data.get("code", "")) if data is Dictionary else ""
 	var message := str(data.get("error", "")) if data is Dictionary else ""
 	if message.is_empty(): message = "登录失败（HTTP %d）。" % response.code
-	return {"ok": false, "error": message.substr(0, 200)}
+	return {"ok": false, "error": message.substr(0, 200), "code": code}
 
 ## Starts a browser login. Returns {ok, device_code, user_code, verify_url, interval, expires_in} or {ok: false, error}.
 ## device_code stays in memory only; user_code is shown to the player to compare with the web page.

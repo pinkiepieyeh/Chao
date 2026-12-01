@@ -80,7 +80,6 @@ func _ready() -> void:
 	_load_profile()
 	settings.backend_url = DEFAULT_SERVER
 	_bound_server = DEFAULT_SERVER
-	CardArtCache.origin = _bound_server if not _bound_server.is_empty() else DEFAULT_SERVER
 	CardArtCache.directory = profile_path.get_base_dir().path_join("card-art")
 	_activate_factions()
 	_infer_deck_factions()
@@ -118,7 +117,6 @@ func _ensure_context() -> void:
 		settings.owner_id = str(saved.get("owner_id",""))
 	else: settings.owner_id = ""
 	_bound_server = origin
-	CardArtCache.origin = origin if not origin.is_empty() else DEFAULT_SERVER
 	_bound_token = token
 	_bound_owner = str(settings.owner_id)
 	settings.api_token = token

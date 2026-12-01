@@ -374,7 +374,23 @@
             "enemy_unit_acted",
             "enemy_unit_moved_to_front",
             "enemy_unit_ability_triggered",
-            "unit_attack_changed"
+            "unit_attack_changed",
+            "unit_deployed",
+            "unit_entered_hand",
+            "unit_moved",
+            "unit_attacks",
+            "unit_attacked",
+            "unit_died",
+            "unit_ability_triggered",
+            "unit_liberated",
+            "unit_retreated",
+            "order_played",
+            "order_entered_hand",
+            "counter_placed",
+            "counter_entered_hand",
+            "field_played",
+            "field_entered_hand",
+            "field_ability_triggered"
           ]
         },
         {
@@ -388,7 +404,23 @@
               "enemy_unit_acted",
               "enemy_unit_moved_to_front",
               "enemy_unit_ability_triggered",
-              "unit_attack_changed"
+              "unit_attack_changed",
+              "unit_deployed",
+              "unit_entered_hand",
+              "unit_moved",
+              "unit_attacks",
+              "unit_attacked",
+              "unit_died",
+              "unit_ability_triggered",
+              "unit_liberated",
+              "unit_retreated",
+              "order_played",
+              "order_entered_hand",
+              "counter_placed",
+              "counter_entered_hand",
+              "field_played",
+              "field_entered_hand",
+              "field_ability_triggered"
             ]
           },
           "minItems": 2,
@@ -5011,28 +5043,37 @@
               ]
             },
             "keyword_id": {
-              "enum": [
-                "core.blitz",
-                "core.guard",
-                "core.ambush",
-                "core.fury",
-                "core.smokescreen",
-                "core.shock",
-                "core.mobilize",
-                "core.alpine",
-                "core.salvage",
-                "core.immune",
-                "core.untargetable",
-                "core.order_untargetable",
-                "core.ignore_fighter_cover",
-                "core.unpinnable",
-                "core.poisonous"
+              "oneOf": [
+                {
+                  "enum": [
+                    "core.blitz",
+                    "core.guard",
+                    "core.ambush",
+                    "core.fury",
+                    "core.smokescreen",
+                    "core.shock",
+                    "core.mobilize",
+                    "core.alpine",
+                    "core.salvage",
+                    "core.immune",
+                    "core.untargetable",
+                    "core.order_untargetable",
+                    "core.ignore_fighter_cover",
+                    "core.unpinnable",
+                    "core.poisonous"
+                  ]
+                },
+                {
+                  "type": "string",
+                  "pattern": "^(standard|custom)[.][a-z][a-z0-9_]{0,31}$",
+                  "maxLength": 96
+                }
               ]
             },
             "keyword_version": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 2
+              "maximum": 99
             },
             "duration": {
               "enum": [
@@ -5274,6 +5315,27 @@
                   "type": "boolean"
                 }
               }
+            },
+            "params": {
+              "type": "object",
+              "maxProperties": 4,
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,23}$"
+              },
+              "additionalProperties": {
+                "oneOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                  }
+                ]
+              }
             }
           },
           "required": [
@@ -5322,7 +5384,10 @@
               "maximum": 2
             },
             "row": {
-              "const": "support"
+              "enum": [
+                "support",
+                "trigger_unit"
+              ]
             },
             "token_ids": {
               "type": "array",
@@ -5372,7 +5437,8 @@
                 "trigger_and_adjacent",
                 "adjacent_to_trigger",
                 "all_other_friendly_units",
-                "self_and_trigger"
+                "self_and_trigger",
+                "summoned"
               ]
             },
             "attacks": {
@@ -6825,7 +6891,8 @@
                 "trigger_and_adjacent",
                 "adjacent_to_trigger",
                 "all_other_friendly_units",
-                "self_and_trigger"
+                "self_and_trigger",
+                "summoned"
               ]
             },
             "stack": {
@@ -7113,7 +7180,8 @@
                 "trigger_and_adjacent",
                 "adjacent_to_trigger",
                 "all_other_friendly_units",
-                "self_and_trigger"
+                "self_and_trigger",
+                "summoned"
               ]
             },
             "stack": {
@@ -17037,7 +17105,8 @@
                 "trigger_and_adjacent",
                 "adjacent_to_trigger",
                 "all_other_friendly_units",
-                "self_and_trigger"
+                "self_and_trigger",
+                "summoned"
               ]
             },
             "applies_to": {
@@ -19244,7 +19313,8 @@
                 "trigger_and_adjacent",
                 "adjacent_to_trigger",
                 "all_other_friendly_units",
-                "self_and_trigger"
+                "self_and_trigger",
+                "summoned"
               ]
             },
             "ability": {
@@ -19283,7 +19353,10 @@
                     "own_counter_returned",
                     "own_kredit_slot_gained",
                     "enemy_kredit_slot_gained",
-                    "own_accident_resolved"
+                    "own_accident_resolved",
+                    "after_attacked",
+                    "own_unit_died",
+                    "enemy_unit_died"
                   ]
                 },
                 "effects": {
@@ -23153,6 +23226,200 @@
                           "op",
                           "player"
                         ]
+                      },
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "op": {
+                            "const": "return_to_hand"
+                          },
+                          "target": {
+                            "enum": [
+                              "self",
+                              "all_friendly_units",
+                              "all_enemy_units",
+                              "random_friendly_unit",
+                              "random_enemy_unit",
+                              "all_units",
+                              "all_other_friendly_units",
+                              "self_and_trigger"
+                            ]
+                          },
+                          "unit_filter": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "minProperties": 1,
+                            "properties": {
+                              "card_name": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 64,
+                                "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
+                              },
+                              "name_contains": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 64,
+                                "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
+                              },
+                              "unit_classes": {
+                                "type": "array",
+                                "items": {
+                                  "enum": [
+                                    "infantry",
+                                    "tank",
+                                    "artillery",
+                                    "fighter",
+                                    "bomber"
+                                  ]
+                                },
+                                "minItems": 1,
+                                "maxItems": 5,
+                                "uniqueItems": true
+                              },
+                              "faction_id": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                              },
+                              "keyword_id": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9_]*[.][a-z][a-z0-9_]*$",
+                                "maxLength": 96
+                              },
+                              "is_veteran": {
+                                "type": "boolean"
+                              },
+                              "sin": {
+                                "enum": [
+                                  "wrath",
+                                  "lust",
+                                  "sloth",
+                                  "gluttony",
+                                  "gloom",
+                                  "pride",
+                                  "envy",
+                                  null
+                                ]
+                              },
+                              "cost": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "cmp": {
+                                    "enum": [
+                                      "gt",
+                                      "gte",
+                                      "eq",
+                                      "ne",
+                                      "lte",
+                                      "lt"
+                                    ]
+                                  },
+                                  "value": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 100
+                                  }
+                                },
+                                "required": [
+                                  "cmp",
+                                  "value"
+                                ]
+                              },
+                              "kind": {
+                                "const": "unit"
+                              },
+                              "is_liberated": {
+                                "type": "boolean"
+                              },
+                              "without_keyword": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9_]*[.][a-z][a-z0-9_]*$",
+                                "maxLength": 96
+                              },
+                              "generated_by": {
+                                "enum": [
+                                  "salvage"
+                                ]
+                              },
+                              "sins": {
+                                "type": "array",
+                                "items": {
+                                  "enum": [
+                                    "wrath",
+                                    "lust",
+                                    "sloth",
+                                    "gluttony",
+                                    "gloom",
+                                    "pride",
+                                    "envy",
+                                    null
+                                  ]
+                                },
+                                "minItems": 1,
+                                "maxItems": 8,
+                                "uniqueItems": true
+                              },
+                              "exclude_sins": {
+                                "type": "array",
+                                "items": {
+                                  "enum": [
+                                    "wrath",
+                                    "lust",
+                                    "sloth",
+                                    "gluttony",
+                                    "gloom",
+                                    "pride",
+                                    "envy",
+                                    null
+                                  ]
+                                },
+                                "minItems": 1,
+                                "maxItems": 8,
+                                "uniqueItems": true
+                              },
+                              "not_chosen": {
+                                "const": true
+                              },
+                              "attack_rank": {
+                                "enum": [
+                                  "lowest",
+                                  "highest"
+                                ]
+                              },
+                              "prefix": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 8,
+                                "pattern": "^[^\\s\\x00-\\x1f\\x7f-\\x9f]([^\\x00-\\x1f\\x7f-\\x9f]*[^\\s\\x00-\\x1f\\x7f-\\x9f])?$"
+                              },
+                              "without_prefix": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 8,
+                                "pattern": "^[^\\s\\x00-\\x1f\\x7f-\\x9f]([^\\x00-\\x1f\\x7f-\\x9f]*[^\\s\\x00-\\x1f\\x7f-\\x9f])?$"
+                              },
+                              "min_level": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 5
+                              },
+                              "max_level": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 5
+                              },
+                              "rampant": {
+                                "type": "boolean"
+                              }
+                            }
+                          }
+                        },
+                        "required": [
+                          "op",
+                          "target"
+                        ]
                       }
                     ]
                   }
@@ -24781,6 +25048,9 @@
             },
             "random": {
               "const": true
+            },
+            "same_controller": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -25564,11 +25834,15 @@
               "enum": [
                 "chosen",
                 "trigger_unit",
-                "random_friendly_unit"
+                "random_friendly_unit",
+                "selected_units"
               ]
             },
             "with": {
-              "const": "self"
+              "enum": [
+                "self",
+                "each_other"
+              ]
             }
           },
           "required": [
@@ -27084,7 +27358,23 @@
                 "enemy_unit_acted",
                 "enemy_unit_moved_to_front",
                 "enemy_unit_ability_triggered",
-                "unit_attack_changed"
+                "unit_attack_changed",
+                "unit_deployed",
+                "unit_entered_hand",
+                "unit_moved",
+                "unit_attacks",
+                "unit_attacked",
+                "unit_died",
+                "unit_ability_triggered",
+                "unit_liberated",
+                "unit_retreated",
+                "order_played",
+                "order_entered_hand",
+                "counter_placed",
+                "counter_entered_hand",
+                "field_played",
+                "field_entered_hand",
+                "field_ability_triggered"
               ]
             },
             {
@@ -27098,7 +27388,23 @@
                   "enemy_unit_acted",
                   "enemy_unit_moved_to_front",
                   "enemy_unit_ability_triggered",
-                  "unit_attack_changed"
+                  "unit_attack_changed",
+                  "unit_deployed",
+                  "unit_entered_hand",
+                  "unit_moved",
+                  "unit_attacks",
+                  "unit_attacked",
+                  "unit_died",
+                  "unit_ability_triggered",
+                  "unit_liberated",
+                  "unit_retreated",
+                  "order_played",
+                  "order_entered_hand",
+                  "counter_placed",
+                  "counter_entered_hand",
+                  "field_played",
+                  "field_entered_hand",
+                  "field_ability_triggered"
                 ]
               },
               "minItems": 2,
@@ -33662,28 +33968,37 @@
               ]
             },
             "keyword_id": {
-              "enum": [
-                "core.blitz",
-                "core.guard",
-                "core.ambush",
-                "core.fury",
-                "core.smokescreen",
-                "core.shock",
-                "core.mobilize",
-                "core.alpine",
-                "core.salvage",
-                "core.immune",
-                "core.untargetable",
-                "core.order_untargetable",
-                "core.ignore_fighter_cover",
-                "core.unpinnable",
-                "core.poisonous"
+              "oneOf": [
+                {
+                  "enum": [
+                    "core.blitz",
+                    "core.guard",
+                    "core.ambush",
+                    "core.fury",
+                    "core.smokescreen",
+                    "core.shock",
+                    "core.mobilize",
+                    "core.alpine",
+                    "core.salvage",
+                    "core.immune",
+                    "core.untargetable",
+                    "core.order_untargetable",
+                    "core.ignore_fighter_cover",
+                    "core.unpinnable",
+                    "core.poisonous"
+                  ]
+                },
+                {
+                  "type": "string",
+                  "pattern": "^(standard|custom)[.][a-z][a-z0-9_]{0,31}$",
+                  "maxLength": 96
+                }
               ]
             },
             "keyword_version": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 2
+              "maximum": 99
             },
             "duration": {
               "enum": [
@@ -33925,6 +34240,27 @@
                   "type": "boolean"
                 }
               }
+            },
+            "params": {
+              "type": "object",
+              "maxProperties": 4,
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,23}$"
+              },
+              "additionalProperties": {
+                "oneOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                  }
+                ]
+              }
             }
           },
           "required": [
@@ -33973,7 +34309,10 @@
               "maximum": 2
             },
             "row": {
-              "const": "support"
+              "enum": [
+                "support",
+                "trigger_unit"
+              ]
             },
             "token_ids": {
               "type": "array",
@@ -34023,7 +34362,8 @@
                 "trigger_and_adjacent",
                 "adjacent_to_trigger",
                 "all_other_friendly_units",
-                "self_and_trigger"
+                "self_and_trigger",
+                "summoned"
               ]
             },
             "attacks": {
@@ -35476,7 +35816,8 @@
                 "trigger_and_adjacent",
                 "adjacent_to_trigger",
                 "all_other_friendly_units",
-                "self_and_trigger"
+                "self_and_trigger",
+                "summoned"
               ]
             },
             "stack": {
@@ -35764,7 +36105,8 @@
                 "trigger_and_adjacent",
                 "adjacent_to_trigger",
                 "all_other_friendly_units",
-                "self_and_trigger"
+                "self_and_trigger",
+                "summoned"
               ]
             },
             "stack": {
@@ -45688,7 +46030,8 @@
                 "trigger_and_adjacent",
                 "adjacent_to_trigger",
                 "all_other_friendly_units",
-                "self_and_trigger"
+                "self_and_trigger",
+                "summoned"
               ]
             },
             "applies_to": {
@@ -47594,7 +47937,8 @@
                 "trigger_and_adjacent",
                 "adjacent_to_trigger",
                 "all_other_friendly_units",
-                "self_and_trigger"
+                "self_and_trigger",
+                "summoned"
               ]
             },
             "ability": {
@@ -47633,7 +47977,10 @@
                     "own_counter_returned",
                     "own_kredit_slot_gained",
                     "enemy_kredit_slot_gained",
-                    "own_accident_resolved"
+                    "own_accident_resolved",
+                    "after_attacked",
+                    "own_unit_died",
+                    "enemy_unit_died"
                   ]
                 },
                 "effects": {
@@ -51503,6 +51850,200 @@
                           "op",
                           "player"
                         ]
+                      },
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "op": {
+                            "const": "return_to_hand"
+                          },
+                          "target": {
+                            "enum": [
+                              "self",
+                              "all_friendly_units",
+                              "all_enemy_units",
+                              "random_friendly_unit",
+                              "random_enemy_unit",
+                              "all_units",
+                              "all_other_friendly_units",
+                              "self_and_trigger"
+                            ]
+                          },
+                          "unit_filter": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "minProperties": 1,
+                            "properties": {
+                              "card_name": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 64,
+                                "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
+                              },
+                              "name_contains": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 64,
+                                "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
+                              },
+                              "unit_classes": {
+                                "type": "array",
+                                "items": {
+                                  "enum": [
+                                    "infantry",
+                                    "tank",
+                                    "artillery",
+                                    "fighter",
+                                    "bomber"
+                                  ]
+                                },
+                                "minItems": 1,
+                                "maxItems": 5,
+                                "uniqueItems": true
+                              },
+                              "faction_id": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                              },
+                              "keyword_id": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9_]*[.][a-z][a-z0-9_]*$",
+                                "maxLength": 96
+                              },
+                              "is_veteran": {
+                                "type": "boolean"
+                              },
+                              "sin": {
+                                "enum": [
+                                  "wrath",
+                                  "lust",
+                                  "sloth",
+                                  "gluttony",
+                                  "gloom",
+                                  "pride",
+                                  "envy",
+                                  null
+                                ]
+                              },
+                              "cost": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "cmp": {
+                                    "enum": [
+                                      "gt",
+                                      "gte",
+                                      "eq",
+                                      "ne",
+                                      "lte",
+                                      "lt"
+                                    ]
+                                  },
+                                  "value": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 100
+                                  }
+                                },
+                                "required": [
+                                  "cmp",
+                                  "value"
+                                ]
+                              },
+                              "kind": {
+                                "const": "unit"
+                              },
+                              "is_liberated": {
+                                "type": "boolean"
+                              },
+                              "without_keyword": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9_]*[.][a-z][a-z0-9_]*$",
+                                "maxLength": 96
+                              },
+                              "generated_by": {
+                                "enum": [
+                                  "salvage"
+                                ]
+                              },
+                              "sins": {
+                                "type": "array",
+                                "items": {
+                                  "enum": [
+                                    "wrath",
+                                    "lust",
+                                    "sloth",
+                                    "gluttony",
+                                    "gloom",
+                                    "pride",
+                                    "envy",
+                                    null
+                                  ]
+                                },
+                                "minItems": 1,
+                                "maxItems": 8,
+                                "uniqueItems": true
+                              },
+                              "exclude_sins": {
+                                "type": "array",
+                                "items": {
+                                  "enum": [
+                                    "wrath",
+                                    "lust",
+                                    "sloth",
+                                    "gluttony",
+                                    "gloom",
+                                    "pride",
+                                    "envy",
+                                    null
+                                  ]
+                                },
+                                "minItems": 1,
+                                "maxItems": 8,
+                                "uniqueItems": true
+                              },
+                              "not_chosen": {
+                                "const": true
+                              },
+                              "attack_rank": {
+                                "enum": [
+                                  "lowest",
+                                  "highest"
+                                ]
+                              },
+                              "prefix": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 8,
+                                "pattern": "^[^\\s\\x00-\\x1f\\x7f-\\x9f]([^\\x00-\\x1f\\x7f-\\x9f]*[^\\s\\x00-\\x1f\\x7f-\\x9f])?$"
+                              },
+                              "without_prefix": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 8,
+                                "pattern": "^[^\\s\\x00-\\x1f\\x7f-\\x9f]([^\\x00-\\x1f\\x7f-\\x9f]*[^\\s\\x00-\\x1f\\x7f-\\x9f])?$"
+                              },
+                              "min_level": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 5
+                              },
+                              "max_level": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 5
+                              },
+                              "rampant": {
+                                "type": "boolean"
+                              }
+                            }
+                          }
+                        },
+                        "required": [
+                          "op",
+                          "target"
+                        ]
                       }
                     ]
                   }
@@ -53647,11 +54188,15 @@
               "enum": [
                 "chosen",
                 "trigger_unit",
-                "random_friendly_unit"
+                "random_friendly_unit",
+                "selected_units"
               ]
             },
             "with": {
-              "const": "self"
+              "enum": [
+                "self",
+                "each_other"
+              ]
             }
           },
           "required": [
@@ -58249,28 +58794,37 @@
               ]
             },
             "keyword_id": {
-              "enum": [
-                "core.blitz",
-                "core.guard",
-                "core.ambush",
-                "core.fury",
-                "core.smokescreen",
-                "core.shock",
-                "core.mobilize",
-                "core.alpine",
-                "core.salvage",
-                "core.immune",
-                "core.untargetable",
-                "core.order_untargetable",
-                "core.ignore_fighter_cover",
-                "core.unpinnable",
-                "core.poisonous"
+              "oneOf": [
+                {
+                  "enum": [
+                    "core.blitz",
+                    "core.guard",
+                    "core.ambush",
+                    "core.fury",
+                    "core.smokescreen",
+                    "core.shock",
+                    "core.mobilize",
+                    "core.alpine",
+                    "core.salvage",
+                    "core.immune",
+                    "core.untargetable",
+                    "core.order_untargetable",
+                    "core.ignore_fighter_cover",
+                    "core.unpinnable",
+                    "core.poisonous"
+                  ]
+                },
+                {
+                  "type": "string",
+                  "pattern": "^(standard|custom)[.][a-z][a-z0-9_]{0,31}$",
+                  "maxLength": 96
+                }
               ]
             },
             "keyword_version": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 2
+              "maximum": 99
             },
             "duration": {
               "enum": [
@@ -58512,6 +59066,27 @@
                   "type": "boolean"
                 }
               }
+            },
+            "params": {
+              "type": "object",
+              "maxProperties": 4,
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,23}$"
+              },
+              "additionalProperties": {
+                "oneOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                  }
+                ]
+              }
             }
           },
           "required": [
@@ -58560,7 +59135,10 @@
               "maximum": 2
             },
             "row": {
-              "const": "support"
+              "enum": [
+                "support",
+                "trigger_unit"
+              ]
             },
             "token_ids": {
               "type": "array",
@@ -58610,7 +59188,8 @@
                 "trigger_and_adjacent",
                 "adjacent_to_trigger",
                 "all_other_friendly_units",
-                "self_and_trigger"
+                "self_and_trigger",
+                "summoned"
               ]
             },
             "attacks": {
@@ -60063,7 +60642,8 @@
                 "trigger_and_adjacent",
                 "adjacent_to_trigger",
                 "all_other_friendly_units",
-                "self_and_trigger"
+                "self_and_trigger",
+                "summoned"
               ]
             },
             "stack": {
@@ -60351,7 +60931,8 @@
                 "trigger_and_adjacent",
                 "adjacent_to_trigger",
                 "all_other_friendly_units",
-                "self_and_trigger"
+                "self_and_trigger",
+                "summoned"
               ]
             },
             "stack": {
@@ -70275,7 +70856,8 @@
                 "trigger_and_adjacent",
                 "adjacent_to_trigger",
                 "all_other_friendly_units",
-                "self_and_trigger"
+                "self_and_trigger",
+                "summoned"
               ]
             },
             "applies_to": {
@@ -72094,7 +72676,8 @@
                 "trigger_and_adjacent",
                 "adjacent_to_trigger",
                 "all_other_friendly_units",
-                "self_and_trigger"
+                "self_and_trigger",
+                "summoned"
               ]
             },
             "ability": {
@@ -72133,7 +72716,10 @@
                     "own_counter_returned",
                     "own_kredit_slot_gained",
                     "enemy_kredit_slot_gained",
-                    "own_accident_resolved"
+                    "own_accident_resolved",
+                    "after_attacked",
+                    "own_unit_died",
+                    "enemy_unit_died"
                   ]
                 },
                 "effects": {
@@ -76003,6 +76589,200 @@
                           "op",
                           "player"
                         ]
+                      },
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "op": {
+                            "const": "return_to_hand"
+                          },
+                          "target": {
+                            "enum": [
+                              "self",
+                              "all_friendly_units",
+                              "all_enemy_units",
+                              "random_friendly_unit",
+                              "random_enemy_unit",
+                              "all_units",
+                              "all_other_friendly_units",
+                              "self_and_trigger"
+                            ]
+                          },
+                          "unit_filter": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "minProperties": 1,
+                            "properties": {
+                              "card_name": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 64,
+                                "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
+                              },
+                              "name_contains": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 64,
+                                "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
+                              },
+                              "unit_classes": {
+                                "type": "array",
+                                "items": {
+                                  "enum": [
+                                    "infantry",
+                                    "tank",
+                                    "artillery",
+                                    "fighter",
+                                    "bomber"
+                                  ]
+                                },
+                                "minItems": 1,
+                                "maxItems": 5,
+                                "uniqueItems": true
+                              },
+                              "faction_id": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                              },
+                              "keyword_id": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9_]*[.][a-z][a-z0-9_]*$",
+                                "maxLength": 96
+                              },
+                              "is_veteran": {
+                                "type": "boolean"
+                              },
+                              "sin": {
+                                "enum": [
+                                  "wrath",
+                                  "lust",
+                                  "sloth",
+                                  "gluttony",
+                                  "gloom",
+                                  "pride",
+                                  "envy",
+                                  null
+                                ]
+                              },
+                              "cost": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "cmp": {
+                                    "enum": [
+                                      "gt",
+                                      "gte",
+                                      "eq",
+                                      "ne",
+                                      "lte",
+                                      "lt"
+                                    ]
+                                  },
+                                  "value": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 100
+                                  }
+                                },
+                                "required": [
+                                  "cmp",
+                                  "value"
+                                ]
+                              },
+                              "kind": {
+                                "const": "unit"
+                              },
+                              "is_liberated": {
+                                "type": "boolean"
+                              },
+                              "without_keyword": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9_]*[.][a-z][a-z0-9_]*$",
+                                "maxLength": 96
+                              },
+                              "generated_by": {
+                                "enum": [
+                                  "salvage"
+                                ]
+                              },
+                              "sins": {
+                                "type": "array",
+                                "items": {
+                                  "enum": [
+                                    "wrath",
+                                    "lust",
+                                    "sloth",
+                                    "gluttony",
+                                    "gloom",
+                                    "pride",
+                                    "envy",
+                                    null
+                                  ]
+                                },
+                                "minItems": 1,
+                                "maxItems": 8,
+                                "uniqueItems": true
+                              },
+                              "exclude_sins": {
+                                "type": "array",
+                                "items": {
+                                  "enum": [
+                                    "wrath",
+                                    "lust",
+                                    "sloth",
+                                    "gluttony",
+                                    "gloom",
+                                    "pride",
+                                    "envy",
+                                    null
+                                  ]
+                                },
+                                "minItems": 1,
+                                "maxItems": 8,
+                                "uniqueItems": true
+                              },
+                              "not_chosen": {
+                                "const": true
+                              },
+                              "attack_rank": {
+                                "enum": [
+                                  "lowest",
+                                  "highest"
+                                ]
+                              },
+                              "prefix": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 8,
+                                "pattern": "^[^\\s\\x00-\\x1f\\x7f-\\x9f]([^\\x00-\\x1f\\x7f-\\x9f]*[^\\s\\x00-\\x1f\\x7f-\\x9f])?$"
+                              },
+                              "without_prefix": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 8,
+                                "pattern": "^[^\\s\\x00-\\x1f\\x7f-\\x9f]([^\\x00-\\x1f\\x7f-\\x9f]*[^\\s\\x00-\\x1f\\x7f-\\x9f])?$"
+                              },
+                              "min_level": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 5
+                              },
+                              "max_level": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 5
+                              },
+                              "rampant": {
+                                "type": "boolean"
+                              }
+                            }
+                          }
+                        },
+                        "required": [
+                          "op",
+                          "target"
+                        ]
                       }
                     ]
                   }
@@ -78147,11 +78927,15 @@
               "enum": [
                 "chosen",
                 "trigger_unit",
-                "random_friendly_unit"
+                "random_friendly_unit",
+                "selected_units"
               ]
             },
             "with": {
-              "const": "self"
+              "enum": [
+                "self",
+                "each_other"
+              ]
             }
           },
           "required": [

@@ -1,21 +1,19 @@
 class_name CardArtCache
 extends RefCounted
-const GITHUB_RAW := "https://raw.githubusercontent.com/xiangwu738-design/Chao/main/"
-const JSDELIVR := "https://cdn.jsdelivr.net/gh/xiangwu738-design/Chao@main/"
-## homeserver mirrors the repository from GitHub; GitHub and jsDelivr stay as fallbacks.
+## The game reads all of its data from the BHworks server, which mirrors the GitHub repository every few minutes
+## (homeserver/mirror_sync.mjs). Offline, the bundled catalog and cached art are used.
 const MIRROR := "https://chao.xiangwu.cc/repo/"
-static var remote_roots: Array = [MIRROR, GITHUB_RAW, JSDELIVR]
+static var remote_roots: Array = [MIRROR]
 ## Card art is not bundled since 0.19.0, so a library page can ask for hundreds of files at once.
 const MAX_DOWNLOADS := 6
 static var _active_downloads := 0
 ## A source that cannot be reached is skipped for a while instead of costing every file a timeout.
 static var _skip_until: Dictionary = {}
 
-## The card catalog is not signed: GitHub stays authoritative and the mirror only answers when GitHub cannot.
+## The card catalog comes from the server as well (it copies GitHub, which stays the source of truth).
 static func catalog_roots() -> Array:
-	return [GITHUB_RAW, JSDELIVR, MIRROR]
+	return [MIRROR]
 static var running: Dictionary = {}
-static var origin := "https://wzb.rainplay.cn:36410"
 static var directory := "user://card-art"
 static var textures: Dictionary = {}
 static var failures: Dictionary = {}

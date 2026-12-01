@@ -21,6 +21,8 @@ var _redirect_uid := -1
 var _counter_resolving := false
 ## Attack changes waiting for unit_attack_changed counters, checked once the current effects have settled.
 var _attack_counter_queue: Array = []
+## #193: counter events waiting until the current action has settled.
+var _counter_event_queue: Array = []
 var _attack_change: Dictionary = {}
 ## While _play pays for a card that is already recorded as played this turn (first_each_turn ignores that record).
 var _paying_played := false
@@ -175,6 +177,7 @@ func _reset_budget() -> void:
 	_redirect_uid = -1
 	_counter_resolving = false
 	_attack_counter_queue = []
+	_counter_event_queue = []
 	_attack_change = {}
 
 func _spend(kind: String, amount: int = 1) -> void:
@@ -1305,6 +1308,9 @@ func _run_ability_body(entry: Dictionary) -> void:
 	var source_unit := _unit(int(entry.context.get("uid", -1)))
 	if not source_unit.is_empty() and entry.ability.trigger != "while_active" and state.winner == -1 and _fault.is_empty() and entry.context.card.definition.get("kind", "unit") == "unit":
 		_trigger_counters(int(source_unit.owner), "enemy_unit_ability_triggered", int(source_unit.uid))
+		_queue_counter_event("unit_ability_triggered", int(source_unit.owner), int(source_unit.uid))
+	elif entry.ability.trigger != "while_active" and state.winner == -1 and _fault.is_empty() and entry.context.card.definition.get("kind") == "field":
+		_queue_counter_event("field_ability_triggered", int(entry.context.owner))
 
 func _drain_deaths() -> void:
 	# Finish the current group first, then deaths before queued summon groups.
@@ -1320,6 +1326,10 @@ func _drain_deaths() -> void:
 		_attack_change = _attack_counter_queue.pop_front()
 		_trigger_counters(int(state.active_player), "unit_attack_changed", int(_attack_change.uid))
 		_attack_change = {}
+	# #193: queued counter events, in the order they happened.
+	while not _counter_event_queue.is_empty() and not _counter_resolving and state.winner == -1 and _fault.is_empty():
+		var queued: Dictionary = _counter_event_queue.pop_front()
+		_trigger_counters(int(queued.actor), str(queued.event), int(queued.uid), -1, queued)
 
 func _ordered_units() -> Array:
 	var units: Array = state.units.duplicate()
@@ -1366,10 +1376,13 @@ func _checkpoint() -> void:
 		if not killer.is_empty() and killer.owner!=fallen.owner and killer.hp>0 and not killer in dead:
 			_queue_unit_event(killer,"on_kill",fallen.uid,fallen.card,0,false,{"trigger_unit_snapshot":fallen.duplicate(true)})
 		_emit_hand_death(fallen)
+		# #187: death listeners can query the unit that died and summon where it stood.
+		var died := _death_event(fallen)
+		_queue_counter_event("unit_died", int(fallen.owner), int(fallen.uid))
 		for listener in _ordered_units():
-			_queue_unit_event(listener,"own_unit_died" if listener.owner == fallen.owner else "enemy_unit_died",fallen.uid,fallen.card,0,true)
-		_queue_field_death(fallen)
-		_headquarters_event(fallen.owner,"unit_died",fallen.uid,fallen.card)
+			_queue_unit_event(listener,"own_unit_died" if listener.owner == fallen.owner else "enemy_unit_died",fallen.uid,fallen.card,0,true,died)
+		_queue_field_death(fallen, died)
+		_headquarters_event(fallen.owner,"unit_died",fallen.uid,fallen.card,died)
 	for unit in dead:
 		var death_context: Dictionary = death_contexts[unit.uid]
 		_remove_from_line(unit)
@@ -1407,6 +1420,8 @@ func _play(player: int, hand_id: String, chosen: int, position: int = -1) -> voi
 		# private: no kredits spent, public log, play event or presentation.
 		entry["armed_turn"]=int(state.turn)
 		state.players[player].counters.append(entry)
+		_queue_counter_event("counter_placed", player)
+		_drain_deaths()
 		return
 	var previous_cards: Array=state.players.map(func(p):return str(p.get("last_played_kind","")))
 	var previous_details: Array=state.players.map(func(p):return p.get("last_played_card",{}).duplicate(true))
@@ -1434,6 +1449,7 @@ func _play(player: int, hand_id: String, chosen: int, position: int = -1) -> voi
 			state.discard.append({"owner":old.owner,"card":old.card})
 			_stat("field_replaced",old.owner,old.card)
 		state["field"]={"owner":player,"card":card.duplicate(true),"played_turn":int(state.turn)}
+		_queue_counter_event("field_played", player)
 		_checkpoint()
 		_drain_deaths()
 		if state.winner!=-1 or not _fault.is_empty(): return
@@ -1441,6 +1457,8 @@ func _play(player: int, hand_id: String, chosen: int, position: int = -1) -> voi
 		state.discard.append({"owner": player, "card": card})
 		_consume_order_intercept(player)
 		_trigger_counters(player, "enemy_order_played")
+		if _counter_canceled or state.winner != -1 or not _fault.is_empty(): return
+		_counter_event("order_played", player)
 		if _counter_canceled or state.winner != -1 or not _fault.is_empty(): return
 	if card.definition.kind == "order" and chosen != -1: _order_target_reward(player,chosen,card)
 	var play_roots := _abilities(_context(player, uid, card, chosen), "on_play")
@@ -1455,6 +1473,7 @@ func _play(player: int, hand_id: String, chosen: int, position: int = -1) -> voi
 		selected_roots.append(root)
 	_run_roots(selected_roots)
 	if card.definition.kind == "unit": _trigger_counters(player, "enemy_unit_deployed", uid)
+	if card.definition.kind == "unit" and not _unit(uid).is_empty(): _queue_counter_event("unit_deployed", player, uid)
 	if state.winner != -1 or not _fault.is_empty(): return
 	if card.definition.kind in ["unit","order","field"]:
 		_emit_card_event(player,card,uid,prior_units)
@@ -1475,22 +1494,57 @@ static func counter_triggers(definition: Dictionary) -> Array:
 	if value is Array: return value
 	return [] if value == null else [str(value)]
 
-func _trigger_counters(actor: int, trigger: String, trigger_uid: int = -1, attack_target: int = -1) -> void:
+## #193: counter events named without a side; counter_filter.side/row says whose and where. Queued events fire once the
+## action has settled; order_played, unit_attacks and unit_attacked fire on the spot, before the action resolves.
+const COUNTER_EVENTS := ["unit_deployed","unit_entered_hand","unit_moved","unit_attacks","unit_attacked","unit_died","unit_ability_triggered","unit_liberated","unit_retreated","order_played","order_entered_hand","counter_placed","counter_entered_hand","field_played","field_entered_hand","field_ability_triggered"]
+
+## Offers an event to counters right away: the counters of the player whose turn it is not.
+func _counter_event(event: String, subject_owner: int, uid: int = -1, attack_target: int = -1, row: String = "") -> void:
+	if _counter_resolving or not _counter_listens(event): return
+	var unit := _unit(uid)
+	_trigger_counters(int(state.active_player), event, uid, attack_target, {"subject_owner": subject_owner, "row": row if not row.is_empty() else str(unit.get("row", "")), "snapshot": unit.duplicate(true)})
+
+## Queues an event for counters; _drain_deaths offers it once everything else has settled. Events raised while a counter
+## resolves are not offered (a counter does not trigger counters).
+func _queue_counter_event(event: String, subject_owner: int, uid: int = -1, row: String = "", extra: Dictionary = {}) -> void:
+	if _counter_resolving or _counter_event_queue.size() >= 64 or not _counter_listens(event): return
+	var unit := _unit(uid)
+	var queued := {"event": event, "actor": int(state.active_player), "subject_owner": subject_owner, "uid": uid, "row": row if not row.is_empty() else str(unit.get("row", "")), "snapshot": unit.duplicate(true)}
+	queued.merge(extra, true)
+	_counter_event_queue.append(queued)
+
+## Whether a counter that could fire now (the waiting player's) lists the event; skips the snapshot otherwise.
+func _counter_listens(event: String) -> bool:
+	return state.players[1 - int(state.active_player)].get("counters", []).any(func(entry): return event in counter_triggers(entry.card.definition))
+
+## A counter's side/row filter against an event's subject, seen from the counter's owner. No filter: any side, any row.
+func _counter_filter_matches(filter: Variant, perspective: int, event: Dictionary) -> bool:
+	var f: Dictionary = filter if filter is Dictionary else {}
+	var side: String = f.get("side", "any")
+	if side != "any" and ((int(event.get("subject_owner", -1)) == perspective) != (side == "own")): return false
+	var row: String = f.get("row", "any")
+	return row == "any" or str(event.get("row", "")) == row
+
+func _trigger_counters(actor: int, trigger: String, trigger_uid: int = -1, attack_target: int = -1, event: Dictionary = {}) -> void:
 	if _counter_resolving: return
 	var owner := 1 - actor
 	var pending: Array = state.players[owner].get("counters", []).duplicate()
 	for entry in pending:
 		if state.winner != -1 or not _fault.is_empty() or _counter_canceled: return
-		if trigger in ["enemy_hq_attacked","enemy_unit_deployed","enemy_unit_moved_to_front","unit_attack_changed"] and _unit(trigger_uid).is_empty(): return
-		if trigger=="enemy_unit_attacked" and (_unit(trigger_uid).is_empty() or _unit(attack_target).is_empty()): return
+		if trigger in ["enemy_hq_attacked","enemy_unit_deployed","enemy_unit_moved_to_front","unit_attack_changed","unit_deployed","unit_moved","unit_attacks","unit_liberated"] and _unit(trigger_uid).is_empty(): return
+		if trigger in ["enemy_unit_attacked","unit_attacked"] and (_unit(trigger_uid).is_empty() or _unit(attack_target).is_empty()): return
 		if not trigger in counter_triggers(entry.card.definition): continue
 		if trigger == "unit_attack_changed" and entry.card.definition.get("counter_filter") != null and not _attack_change_matches(entry.card.definition.counter_filter, owner, _unit(trigger_uid), int(_attack_change.get("delta", 0))): continue
+		if trigger in COUNTER_EVENTS and not _counter_filter_matches(entry.card.definition.get("counter_filter"), owner, event): continue
 		if int(state.turn)!=int(entry.get("armed_turn",-2))+1 or int(state.active_player)!=actor: continue
 		var cost:=play_cost(owner,entry.card)
 		if int(state.players[owner].credits)<cost: continue
 		var context := _context(owner, -1, entry.card)
 		context["trigger_unit"] = trigger_uid
 		context["attack_target"] = attack_target
+		if trigger in COUNTER_EVENTS and trigger.begins_with("unit_"):
+			context["trigger_unit_snapshot"] = event.get("snapshot", {}).duplicate(true)
+			if trigger == "unit_died": context["trigger_died"] = true
 		var roots := []
 		for ability_entry in _abilities(context, "on_reveal"):
 			if not ability_entry.ability.has("premise") or _premise_met(ability_entry.ability.premise,context):
@@ -1537,6 +1591,13 @@ func _attack(uid: int, target_uid: int, free: bool = false) -> void:
 		if _counter_canceled or state.winner!=-1 or not _fault.is_empty() or _unit(uid).is_empty(): return
 		target_uid = _take_redirect(owner, target_uid)
 		if _unit(target_uid).is_empty(): return
+	# #193: the attack is offered to counters as it is declared: first as the attacker's, then as the attacked unit's.
+	_counter_event("unit_attacks", owner, uid, target_uid)
+	if _counter_canceled or state.winner != -1 or not _fault.is_empty() or _unit(uid).is_empty(): return
+	if target_uid != -1:
+		if _unit(target_uid).is_empty(): return
+		_counter_event("unit_attacked", int(_unit(target_uid).owner), uid, target_uid, str(_unit(target_uid).row))
+		if _counter_canceled or state.winner != -1 or not _fault.is_empty() or _unit(uid).is_empty() or _unit(target_uid).is_empty(): return
 	if target_uid == -1:
 		attacker = _unit(uid)
 		_queue_unit_event(attacker,"on_attack",-1,{},0,false,{"attack_target":-1})
@@ -1676,6 +1737,7 @@ func _perform_move(unit: Dictionary, position: int = -1, free: bool = false) -> 
 	_complete_action(unit,"move")
 	if state.winner==-1 and _fault.is_empty() and not _unit(unit.uid).is_empty():
 		_emit_unit_event(player,"unit_moved",unit.uid,unit.card)
+		_queue_counter_event("unit_moved", player, int(unit.uid))
 		_drain_deaths()
 	if state.winner==-1 and _fault.is_empty():
 		_trigger_counters(player, "enemy_unit_moved_to_front", unit.uid)
@@ -1784,6 +1846,9 @@ func _receive_card(owner: int, card: Dictionary, event: String, revealed: bool =
 		player.hand.append(entry)
 		state.next_hand_id += 1
 		_log("玩家 %d 抽取一张牌" % (owner + 1))
+		# #193: only the kind of card is offered to counters, never which card it is.
+		var kind := str(card.get("definition", {}).get("kind", ""))
+		if event != "opening_draw" and kind in ["unit","order","counter","field"]: _queue_counter_event(kind + "_entered_hand", owner)
 
 func _from_deck(effect: Dictionary, context: Dictionary) -> void:
 	var owner: int = context.owner
@@ -2089,6 +2154,16 @@ func _effect(effect: Dictionary, context: Dictionary) -> void:
 				break
 		return
 	if effect.op == "swap_position":
+		if effect.get("with") == "each_other":
+			# #188: the two units this group selected trade places if one player controls both.
+			var pair: Array = context.get("selected_units", []).filter(func(uid): return not _unit(int(uid)).is_empty())
+			if pair.size() != 2: return
+			var first := _unit(int(pair[0]))
+			var second := _unit(int(pair[1]))
+			if int(first.owner) != int(second.owner): return
+			_swap_units(first, second)
+			_log("%s 与 %s 交换位置" % [_unit_definition(first).name, _unit_definition(second).name])
+			return
 		var source := _unit(int(context.uid))
 		if source.is_empty(): return
 		for uid in _effect_units(effect.target, context):
@@ -2196,14 +2271,23 @@ func _effect(effect: Dictionary, context: Dictionary) -> void:
 			if int(player.max_credits) > slots_before: _emit_unit_event(affected,"kredit_slot_gained",-1,{})
 		return
 	if effect.op == "summon":
+		# #187: row trigger_unit puts the token where the unit that died stood: its front-line place while the
+		# front can take it, its slot on the summoner's own support line; otherwise the support line as usual.
+		var slot: Dictionary = context.get("trigger_slot", {}) if effect.get("row") == "trigger_unit" else {}
 		for i in int(effect.amount):
-			if _count_row(owner, "support") < 4 and _unit_entry_allowed(owner):
+			var front: bool = slot.get("row") == "front" and _count_row(-1, "front") < 5 and _count_row(1 - owner, "front") == 0
+			if (front or _count_row(owner, "support") < 4) and _unit_entry_allowed(owner):
 				# token_ids: one of several tokens, picked with the match's own random stream (#80).
 				var token_id: String = effect.token_ids[_random_index(effect.token_ids.size())] if effect.has("token_ids") else effect.token_id
 				var card := _generated_card(context.card, token_id, int(context.uid))
 				if not _fault.is_empty(): return
-				var unit := _new_unit(owner, card, token_id)
-				if effect.get("position") == "beside_hq":
+				var in_place: bool = slot.get("row") == "support" and int(slot.get("owner", -1)) == owner
+				var unit := _new_unit(owner, card, token_id, false, int(slot.index) if in_place else -1)
+				if front:
+					_remove_from_line(unit)
+					unit.row = "front"
+					_position_unit(unit, int(slot.index))
+				elif effect.get("position") == "beside_hq":
 					var ids := line_order(owner, "support")
 					ids.erase(int(unit.uid))
 					_position_unit(unit, ids.find(-1) + 1)
@@ -2351,6 +2435,7 @@ func _effect(effect: Dictionary, context: Dictionary) -> void:
 					unit.attack_locked = false
 					unit.attacks_used = 0
 				"retreat":
+					_queue_counter_event("unit_retreated", int(unit.owner), int(uid))
 					if unit.row == "front" and _count_row(unit.owner,"support") < 4:
 						_remove_from_line(unit)
 						unit.row = "support"
@@ -2751,10 +2836,16 @@ func _premise_unit(target: String, context: Dictionary) -> Dictionary:
 	if unit.is_empty() or unit.hp <= 0 or unit.get("destroyed",false): return {}
 	return unit
 
+## The unit a value reads: live, else the attack target as it was struck or (#187) the unit that died in a death event.
+func _read_unit(target: String, context: Dictionary, attack_snapshot := true) -> Dictionary:
+	var unit := _premise_unit(target,context)
+	if unit.is_empty() and target=="attack_target" and attack_snapshot: unit=context.get("attack_target_snapshot",{})
+	if unit.is_empty() and target=="trigger_unit" and context.get("trigger_died",false): unit=context.get("trigger_unit_snapshot",{})
+	return unit
+
 func _unit_value(value: Dictionary, context: Dictionary) -> int:
 	var query: Dictionary = value.get("stack_count",value.get("unit_stat",value.get("keyword_param",{})))
-	var unit := _premise_unit(query.target,context)
-	if unit.is_empty() and query.target=="attack_target": unit=context.get("attack_target_snapshot",{})
+	var unit := _read_unit(query.target,context)
 	if unit.is_empty(): return 0
 	if value.has("stack_count"): return stack_count(unit,query.stack)
 	if value.has("keyword_param"): return keyword_param(unit,str(query.keyword_id),str(query.param),0)
@@ -2768,7 +2859,7 @@ func _premise_units_available(p: Dictionary, context: Dictionary) -> bool:
 	if p.test=="compare":
 		for value in [p.left,p.right]:
 			if value is Dictionary and (value.has("stack_count") or value.has("unit_stat") or value.has("keyword_param")):
-				if _premise_unit(value.get("stack_count",value.get("unit_stat",value.get("keyword_param",{}))).target,context).is_empty(): return false
+				if _read_unit(value.get("stack_count",value.get("unit_stat",value.get("keyword_param",{}))).target,context,false).is_empty(): return false
 	if p.test in ["unit_keyword","unit_state","unit_matches","unit_side"]: return not _query_unit(p.target,context).is_empty()
 	for child in p.get("items",[]):
 		if not _premise_units_available(child,context): return false
@@ -3404,11 +3495,17 @@ func _complete_action(unit: Dictionary, action: String) -> void:
 	unit.erase("attack_context")
 	_drain_deaths()
 
-func _queue_field_death(fallen: Dictionary) -> void:
+## #187: what a death event tells its listeners about the unit that died, taken before it leaves its line.
+func _death_event(fallen: Dictionary) -> Dictionary:
+	return {"trigger_unit_snapshot": fallen.duplicate(true), "trigger_died": true, "trigger_slot": {"owner": int(fallen.owner), "row": str(fallen.row), "index": line_order(int(fallen.owner), str(fallen.row)).find(int(fallen.uid))}}
+
+func _queue_field_death(fallen: Dictionary, died: Dictionary = {}) -> void:
 	var field: Dictionary = state.get("field",{})
 	if field.is_empty(): return
 	var context := _context(field.owner,-1,field.card)
 	context["event_card"] = fallen.card.duplicate(true)
+	context["trigger_unit"] = int(fallen.uid)
+	context.merge(died, true)
 	for entry in _abilities(context,"own_unit_died" if field.owner == fallen.owner else "enemy_unit_died"):
 		if entry.ability.has("premise") and not _premise_met(entry.ability.premise,context): continue
 		if not field.has("event_counts"): field["event_counts"]={}
@@ -3708,6 +3805,7 @@ func _liberate(unit: Dictionary, token_id: String) -> void:
 	unit["bound_targets"]={}
 	_recompute(unit)
 	_stat("liberate",unit.owner,card,1,{"uid":unit.uid})
+	_queue_counter_event("unit_liberated", int(unit.owner), int(unit.uid))
 	_log("%s 解放" % original.definition.name)
 	_summons.append_array(_binding_entries(_context(unit.owner,unit.uid,card)))
 
@@ -3763,6 +3861,7 @@ func _initialize_deployed_unit(unit: Dictionary) -> void:
 	if not _fault.is_empty(): return
 	_trigger_counters(unit.owner,"enemy_unit_deployed",unit.uid)
 	if not _fault.is_empty(): return
+	if not _unit(unit.uid).is_empty(): _queue_counter_event("unit_deployed", int(unit.owner), int(unit.uid))
 	_emit_card_event(unit.owner,unit.card,unit.uid,listeners,false)
 	if not _unit(unit.uid).is_empty(): _emit_entry_event(unit)
 
@@ -3785,7 +3884,7 @@ func _emit_hand_death(fallen: Dictionary) -> void:
 	for owner in [0,1]:
 		for held in state.players[owner].hand:
 			var context := _context(owner,-1,held.card)
-			context.merge({"zone":"hand","hand_instance_id":held.instance_id,"trigger_unit":fallen.uid,"trigger_unit_snapshot":fallen.duplicate(true),"event_card":fallen.card.duplicate(true)},true)
+			context.merge({"zone":"hand","hand_instance_id":held.instance_id,"trigger_unit":fallen.uid,"trigger_unit_snapshot":fallen.duplicate(true),"trigger_died":true,"event_card":fallen.card.duplicate(true)},true)
 			for entry in _abilities(context,"own_unit_died" if fallen.owner==owner else "enemy_unit_died"):
 				_events.append(entry);_spend("events")
 
@@ -3805,6 +3904,12 @@ func _attack_rank(uids: Array, rank: String) -> Array:
 	var edge: int = values.min() if rank == "lowest" else values.max()
 	return uids.filter(func(uid): return int(_unit(int(uid)).get("attack", 0)) == edge)
 
+## #188: with same_controller, the units still on offer after the first pick are those of the first pick's controller.
+func _same_controller(candidates: Array, selected: Array, effect: Dictionary) -> Array:
+	if not effect.get("same_controller", false) or selected.is_empty(): return candidates
+	var owner := int(_unit(int(selected[0])).owner)
+	return candidates.filter(func(uid): return int(_unit(int(uid)).owner) == owner)
+
 func _select_units(effect: Dictionary, context: Dictionary) -> void:
 	var candidates: Array=[]
 	for unit in _ordered_units():
@@ -3816,6 +3921,7 @@ func _select_units(effect: Dictionary, context: Dictionary) -> void:
 			var picked: int = candidates[_random_index(candidates.size())]
 			if not _fault.is_empty(): return
 			selected.append(picked); candidates.erase(picked)
+			candidates = _same_controller(candidates, selected, effect)
 		candidates = []
 	var minimum:=mini(int(effect.min),candidates.size())
 	while not candidates.is_empty() and selected.size()<int(effect.max):
@@ -3830,6 +3936,7 @@ func _select_units(effect: Dictionary, context: Dictionary) -> void:
 		_choice_cursor+=1
 		if answer==-1000: break
 		selected.append(answer);candidates.erase(answer)
+		candidates = _same_controller(candidates, selected, effect)
 	context["selected_units"]=selected
 	context["selected_destroyed_count"]=0
 	if context.card.definition.kind=="order":

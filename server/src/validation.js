@@ -50,7 +50,26 @@ const triggerUnitEvents=['own_unit_deployed','next_own_unit_deployed','enemy_uni
 // A counter's triggers as a list: counter_trigger is one trigger or several (#137).
 export const counterTriggers=body=>Array.isArray(body?.counter_trigger)?body.counter_trigger:body?.counter_trigger==null?[]:[body.counter_trigger];
 const counterAll=(body,allowed)=>{const t=counterTriggers(body);return t.length>0&&t.every(x=>allowed.includes(x));};
-const hasTriggerUnit=(trigger,body)=>trigger==='on_reveal'?!counterTriggers(body).includes('enemy_order_played'):triggerUnitEvents.includes(trigger);
+// #193: counter events named without a side; counter_filter picks the side and row.
+export const counterEvents=['unit_deployed','unit_entered_hand','unit_moved','unit_attacks','unit_attacked','unit_died','unit_ability_triggered','unit_liberated','unit_retreated','order_played','order_entered_hand','counter_placed','counter_entered_hand','field_played','field_entered_hand','field_ability_triggered'];
+// Counter events that carry no unit for trigger_unit.
+const counterEventsWithoutUnit=['enemy_order_played','order_played','unit_entered_hand','order_entered_hand','counter_placed','counter_entered_hand','field_played','field_entered_hand','field_ability_triggered'];
+const counterLacksUnit=body=>counterTriggers(body).some(t=>counterEventsWithoutUnit.includes(t));
+// #193: counter_filter applies to unit_attack_changed and the side-free events; direction only to attack changes, a row only to events about a unit on the field.
+// #193: "对方前线单位阵亡后" for unit_died with {"side":"enemy","row":"front"}.
+export function counterEventText(event,filter){
+ const f=filter??{},side={own:'己方',enemy:'对方'}[f.side??'any']??'任意一方',unit=side+({front:'前线',support:'后援线'}[f.row??'any']??'')+'单位';
+ return {unit_deployed:unit+'部署后',unit_entered_hand:side+'单位卡加入手牌后',unit_moved:unit+'移动后',unit_attacks:unit+'发起攻击时',unit_attacked:unit+'被攻击时',unit_died:unit+'阵亡后',unit_ability_triggered:unit+'能力结算后',unit_liberated:unit+'解放后',unit_retreated:unit+'撤退后',order_played:side+'打出指令时',order_entered_hand:side+'指令卡加入手牌后',counter_placed:side+'伏置反制后',counter_entered_hand:side+'反制卡加入手牌后',field_played:side+'放置场地后',field_entered_hand:side+'场地卡加入手牌后',field_ability_triggered:side+'场地效果结算后'}[event]??event;
+}
+function counterFilterError(body){
+ const f=body.counter_filter;if(f==null)return '';
+ const t=counterTriggers(body);
+ if(!t.some(x=>x==='unit_attack_changed'||counterEvents.includes(x)))return '反制过滤条件仅用于攻击力变化或不分敌我的反制时机。';
+ if((f.direction??'any')!=='any'&&!t.includes('unit_attack_changed'))return '攻击力升降方向仅用于攻击力变化。';
+ if((f.row??'any')!=='any'&&!t.some(x=>x==='unit_attack_changed'||counterEvents.includes(x)&&x.startsWith('unit_')&&x!=='unit_entered_hand'))return '阵线筛选仅用于场上单位的时机。';
+ return '';
+}
+const hasTriggerUnit=(trigger,body)=>trigger==='on_reveal'?!counterLacksUnit(body):triggerUnitEvents.includes(trigger);
 // #184: the rules text of remove_extrinsic_stats, as the client prints it.
 export function extrinsicStatsText(e,target){
  const lifetimes=e.durations??['all'],names={battle:'在场期间',end_of_turn:'限时',match:'本局永久'};
@@ -69,6 +88,36 @@ function discardBeforeCostFilter(effects,prior=false){
  }
  return true;
 }
+// Effect lists nested directly under one effect: choice options, branches, schedules and at_zero branches.
+const childEffectLists=e=>e.op==='choose_effect'?e.options.map(o=>o.effects):e.op==='if_destroyed'?(e.tiers??[]).map(t=>t.effects):e.op==='modify_player_counter'?(e.at_zero??[]).map(b=>b.effects):['if_drawn','if_killed','schedule'].includes(e.op)?[e.effects]:[];
+// #186: granting a registered standard.* / custom.* keyword expands its template here, the way a printed template
+// keyword expands into abilities: every template ability must be on_play with self-targeted effects, which then act
+// on the grant's target (with its unit_filter and duration). Core keywords stay ordinary grants.
+function inlineGrantedKeywords(effects,resolve){
+ for(let index=0;index<effects.length;){
+  const e=effects[index];
+  for(const child of childEffectLists(e))inlineGrantedKeywords(child,resolve);
+  if(e.op!=='grant_keyword'||String(e.keyword_id).startsWith('core.')){index++;continue;}
+  const params=e.params??{},def=resolve({id:e.keyword_id,version:e.keyword_version,params});
+  if(def.implementation.kind!=='template')fail('INVALID_KEYWORD_PARAMS','只能授予模板词条（如庇护、重甲）或内置词条。');
+  const inlined=[];
+  for(const ability of substitute(def.implementation.abilities,params)){
+   if(ability.trigger!=='on_play'||Object.keys(ability).some(k=>!['trigger','effects'].includes(k)))fail('INVALID_KEYWORD_PARAMS','只能授予登场时生效、没有条件的模板词条。');
+   for(const inner of ability.effects){
+    if(inner.target!=='self')fail('INVALID_KEYWORD_PARAMS','授予的模板词条只能作用于自身。');
+    if(inner.op==='grant_keyword'&&!String(inner.keyword_id).startsWith('core.'))fail('INVALID_KEYWORD_PARAMS','模板词条不能再授予模板词条。');
+    const copy={...structuredClone(inner),target:e.target};
+    if(e.unit_filter!==undefined){if(copy.unit_filter!==undefined)fail('INVALID_KEYWORD_PARAMS','模板词条自带单位筛选，不能再加筛选。');copy.unit_filter=structuredClone(e.unit_filter);}
+    if(copy.duration!==undefined)copy.duration=e.duration;else if(e.duration!=='battle')fail('INVALID_KEYWORD_PARAMS','该词条只能在场期间授予。');
+    inlined.push(copy);
+   }
+  }
+  effects.splice(index,1,...inlined);
+  index+=inlined.length;
+ }
+}
+// #186: " 2" for {"params":{"n":2}}; empty when the grant has no parameters.
+export const grantedParamsText=e=>{const values=Object.values(e.params??{});return values.length?' '+values.join(' '):'';};
 function extendedSemantics(a,body){
  if(a.event_filter!==undefined&&a.trigger!=='unit_attack_changed')fail('SEMANTIC_VALIDATION_FAILED','事件过滤条件仅用于攻击力变化时。');
  if(a.trigger==='on_keyword_lost'){if(!builtinIds.has(a.keyword_id)||body&&body.kind!=='unit')fail('SEMANTIC_VALIDATION_FAILED','失去词条事件需要单位及有效基础词条。');}else if(a.keyword_id!==undefined)fail('SEMANTIC_VALIDATION_FAILED','事件词条仅用于失去词条时。');
@@ -76,6 +125,12 @@ function extendedSemantics(a,body){
   const e=a.effects[i],prior=a.effects.slice(0,i);
   if(e.op==='select_units'&&(e.min>e.max||prior.some(x=>x.op==='select_units')||a.trigger==='while_active'))fail('SEMANTIC_VALIDATION_FAILED','每组最多一次多选，最少数量不得超过最多数量。');
   if(e.target==='selected_units'&&!prior.some(x=>x.op==='select_units'))fail('SEMANTIC_VALIDATION_FAILED','请先在本组选择多个单位。');
+  // #188: two selected units of one side trade places; an order needs no unit of its own on the field.
+  if(e.op==='swap_position'&&(e.with==='each_other')!==(e.target==='selected_units'))fail('SEMANTIC_VALIDATION_FAILED','交换两个所选单位请写 target: selected_units 和 with: each_other。');
+  if(e.op==='swap_position'&&e.with==='each_other'){
+   const pick=prior.filter(x=>x.op==='select_units').at(-1);
+   if(!pick||pick.min!==2||pick.max!==2||pick.side==='any'&&!pick.same_controller)fail('SEMANTIC_VALIDATION_FAILED','交换两个所选单位需要本组先选择恰好 2 个同一方的单位（side 为 ally/enemy，或加 same_controller: true）。');
+  }
   if(['amount','attack_delta','health_delta','value'].some(k=>['destroyed_attack_total','destroyed_health_total'].includes(e[k]?.stat))&&!prior.some(x=>x.op==='destroy'))fail('SEMANTIC_VALIDATION_FAILED','被消灭单位的攻防合计需要本组先消灭单位。');
   if(e.unit_filter?.not_chosen&&body&&!(a.target||a.trigger==='on_play'&&body.play_target!=null))fail('SEMANTIC_VALIDATION_FAILED','“所选单位除外”需要卡牌或能力选择一个单位。');
   if(e.amount?.stat==='selected_destroyed_count'&&!prior.some(x=>x.op==='destroy'&&x.target==='selected_units'))fail('SEMANTIC_VALIDATION_FAILED','数量需要本组先消灭所选单位。');
@@ -108,9 +163,9 @@ function extendedSemantics(a,body){
   if(e.op==='temporarily_remove'&&e.return_when==='source_leaves'&&body&&body.kind!=='unit')invalid('来源离场归还需要单位来源。');
   if(e.op==='temporarily_remove'&&e.return_cost!==undefined&&e.destination!=='hand')invalid('归还费用仅用于返回手牌。');
   if(e.op==='summon_origin'&&body&&body.kind!=='unit')invalid('召唤原型仅用于单位。');
-  if(e.target==='attack_target'&&!(['on_attack','after_attack','after_action'].includes(a.trigger)||a.trigger==='on_reveal'&&(!body||counterAll(body,['enemy_unit_attacked']))))invalid('该时机没有攻击目标。');
+  if(e.target==='attack_target'&&!(['on_attack','after_attack','after_action'].includes(a.trigger)||a.trigger==='on_reveal'&&(!body||counterAll(body,['enemy_unit_attacked','unit_attacked']))))invalid('该时机没有攻击目标。');
   for(const v of [e.amount,e.attack_delta,e.health_delta,e.value]){
-   if(v?.unit_stat?.target==='attack_target'&&!(['on_attack','after_attack','after_action'].includes(a.trigger)||a.trigger==='on_reveal'&&(!body||counterAll(body,['enemy_unit_attacked']))))invalid('该时机没有攻击目标。');
+   if(v?.unit_stat?.target==='attack_target'&&!(['on_attack','after_attack','after_action'].includes(a.trigger)||a.trigger==='on_reveal'&&(!body||counterAll(body,['enemy_unit_attacked','unit_attacked']))))invalid('该时机没有攻击目标。');
    if((v?.unit_stat??v?.keyword_param)?.target==='effect_target'&&!['set_attack','damage','heal','modify_stats','modify_stacks','set_stacks'].includes(e.op))invalid('结算目标属性仅用于设置攻击力。');
   }
   if(e.op==='schedule'){
@@ -199,7 +254,7 @@ function extendedSemantics(a,body){
    if(q.target==='self'&&body&&body.kind!=='unit')bad('该卡没有自身单位可读取。');
    if(q.target==='chosen'&&body&&!(a.target??body?.play_target))bad('读取所选单位需要选择目标。');
    if(q.target==='chosen'&&(a.target??body?.play_target)?.include_hq)bad('单位数值读取不能包含总部。');
-   if(q.target==='trigger_unit'&&(a.trigger==='on_reveal'?counterTriggers(body).includes('enemy_order_played'):!['own_unit_deployed','next_own_unit_deployed','enemy_unit_deployed','after_attacked','own_unit_moved','enemy_unit_moved','on_kill','on_attacked','on_damaged','on_stack_gained','after_attack','after_move','after_action','on_attack','own_unit_entered','enemy_unit_entered','own_unit_attacked_hq','enemy_unit_attacked_hq','own_unit_became_veteran','enemy_unit_became_veteran','on_veteran','own_unit_attacked','enemy_unit_attacked','own_unit_retreated','enemy_unit_retreated','own_unit_returned','enemy_unit_returned','on_leave','unit_attack_changed'].includes(a.trigger)))bad('此事件没有可读取的触发单位。');
+   if(q.target==='trigger_unit'&&(a.trigger==='on_reveal'?counterLacksUnit(body):!['own_unit_deployed','next_own_unit_deployed','enemy_unit_deployed','after_attacked','own_unit_moved','enemy_unit_moved','on_kill','on_attacked','on_damaged','on_stack_gained','after_attack','after_move','after_action','on_attack','own_unit_entered','enemy_unit_entered','own_unit_attacked_hq','enemy_unit_attacked_hq','own_unit_became_veteran','enemy_unit_became_veteran','on_veteran','own_unit_attacked','enemy_unit_attacked','own_unit_retreated','enemy_unit_retreated','own_unit_returned','enemy_unit_returned','on_leave','unit_attack_changed','own_unit_died','enemy_unit_died'].includes(a.trigger)))bad('此事件没有可读取的触发单位。');
   }
  }
 
@@ -213,7 +268,7 @@ function extendedSemantics(a,body){
   if(a.trigger==='while_active'&&!keywordAura(a)&&!positionQuery(q))bad('持续状态前提支持自身前线/后援线位置；自身词条条件仅用于固定攻击力光环。');
   if(q.target==='chosen'&&(a.trigger!=='on_play'||a.target||body&&(!body.play_target||body.play_target.include_hq)))bad('所选单位状态前提需要登场共用 play_target，且不包含总部。');
   if(q.target==='self'&&(['on_death','on_reveal'].includes(a.trigger)||body&&body.kind!=='unit'))bad('自身状态前提需要仍在场的来源单位。');
-  if(q.target==='trigger_unit'&&(!['on_reveal','own_unit_deployed','next_own_unit_deployed','enemy_unit_deployed','after_attacked','own_unit_moved','enemy_unit_moved','on_kill','on_attacked','on_damaged','on_stack_gained','after_attack','after_move','after_action','on_attack','own_unit_entered','enemy_unit_entered','own_unit_attacked_hq','enemy_unit_attacked_hq','own_unit_became_veteran','enemy_unit_became_veteran','on_veteran','own_unit_attacked','enemy_unit_attacked','own_unit_retreated','enemy_unit_retreated','own_unit_returned','enemy_unit_returned','on_leave','unit_attack_changed'].includes(a.trigger)||a.trigger==='on_reveal'&&counterTriggers(body).includes('enemy_order_played')))bad('此事件没有可查询的触发单位。');
+  if(q.target==='trigger_unit'&&(!['on_reveal','own_unit_deployed','next_own_unit_deployed','enemy_unit_deployed','after_attacked','own_unit_moved','enemy_unit_moved','on_kill','on_attacked','on_damaged','on_stack_gained','after_attack','after_move','after_action','on_attack','own_unit_entered','enemy_unit_entered','own_unit_attacked_hq','enemy_unit_attacked_hq','own_unit_became_veteran','enemy_unit_became_veteran','on_veteran','own_unit_attacked','enemy_unit_attacked','own_unit_retreated','enemy_unit_retreated','own_unit_returned','enemy_unit_returned','on_leave','unit_attack_changed','own_unit_died','enemy_unit_died'].includes(a.trigger)||a.trigger==='on_reveal'&&counterLacksUnit(body)))bad('此事件没有可查询的触发单位。');
  }
  if(a.damage_step!==undefined && a.trigger!=='on_damaged')bad('累计损伤阈值仅用于受伤后触发。');
  if(a.limit!==undefined && a.trigger!=='on_activate' && !eventTriggers.includes(a.trigger))bad('次数限制用于事件监听；延迟效果固定只执行一次。');
@@ -326,8 +381,8 @@ const semantics = (definition, template = false, allowEmptyOrder = false, tokenB
       if (!effectValidator(effect)) fail('SEMANTIC_VALIDATION_FAILED', '展开后的效果数值或结构无效。', 422, [{path: `/abilities/${ai}/effects/${ei}`, code: 'INVALID_EFFECT', message: '检查参数全部允许值是否都在该指令范围内。'}]);
       if (ability.trigger==='while_active' && effect.op!=='unit_limit' && effect.op!=='modify_play_cost' && (!['modify_stats','modify_operation_cost','modify_stacks','grant_keyword','modify_incoming_damage'].includes(effect.op)||!['self','all_units','all_friendly_units','all_other_friendly_units','all_enemy_units','adjacent_to_self','own_hq','enemy_hq'].includes(effect.target)||effect.duration!=='battle'||effect.op==='grant_keyword'&&!['core.guard','core.blitz','core.fury','core.immune'].includes(effect.keyword_id))) fail('SEMANTIC_VALIDATION_FAILED','场地持续效果支持所有友方/敌方单位的固定攻防、行动费或重甲变化，持续时间选本次在场期间。');
       if(effect.op==='set_combat_damage_multiplier' && (effect.divisor??1)>1 && !effect.rounding)fail('SEMANTIC_VALIDATION_FAILED','分数伤害需要指定向上或向下取整。');
-      if (effect.target === 'trigger_unit' && (!['on_reveal','own_unit_deployed','next_own_unit_deployed','enemy_unit_deployed','after_attacked','own_unit_moved','enemy_unit_moved','on_kill','on_attacked','on_damaged','on_stack_gained','after_attack','after_move','after_action','on_attack','own_unit_entered','enemy_unit_entered','own_unit_attacked_hq','enemy_unit_attacked_hq','own_unit_became_veteran','enemy_unit_became_veteran','on_veteran','own_unit_attacked','enemy_unit_attacked','own_unit_retreated','enemy_unit_retreated','own_unit_returned','enemy_unit_returned','on_leave','unit_attack_changed'].includes(effectTrigger) || (effectTrigger==='on_reveal' && !template && counterTriggers(definition).includes('enemy_order_played')))) fail('SEMANTIC_VALIDATION_FAILED', '触发单位仅用于部署单位或攻击总部的反制。');
-      if (effect.op === 'cancel_action' && (effectTrigger !== 'on_reveal' || (!template && !counterAll(definition,['enemy_order_played','enemy_hq_attacked','enemy_unit_attacked'])))) fail('SEMANTIC_VALIDATION_FAILED', '取消行动仅用于打出指令或攻击总部的反制。');
+      if (effect.target === 'trigger_unit' && (!['on_reveal','own_unit_deployed','next_own_unit_deployed','enemy_unit_deployed','after_attacked','own_unit_moved','enemy_unit_moved','on_kill','on_attacked','on_damaged','on_stack_gained','after_attack','after_move','after_action','on_attack','own_unit_entered','enemy_unit_entered','own_unit_attacked_hq','enemy_unit_attacked_hq','own_unit_became_veteran','enemy_unit_became_veteran','on_veteran','own_unit_attacked','enemy_unit_attacked','own_unit_retreated','enemy_unit_retreated','own_unit_returned','enemy_unit_returned','on_leave','unit_attack_changed'].includes(effectTrigger) || (effectTrigger==='on_reveal' && !template && counterLacksUnit(definition)))) fail('SEMANTIC_VALIDATION_FAILED', '触发单位仅用于部署单位或攻击总部的反制。');
+      if (effect.op === 'cancel_action' && (effectTrigger !== 'on_reveal' || (!template && !counterAll(definition,['enemy_order_played','enemy_hq_attacked','enemy_unit_attacked','order_played','unit_attacks','unit_attacked'])))) fail('SEMANTIC_VALIDATION_FAILED', '取消行动仅用于打出指令或攻击总部的反制。');
       if (unboundEffects(ability.effects).includes(effect) && effectChooses(effect)) { if (ability.trigger === 'on_play' && !ability.target) chosen = true; else if (!['on_play','on_reveal','on_death','on_summon','own_turn_start','own_turn_end','opponent_turn_start','opponent_turn_end','next_own_turn_start','next_opponent_turn_start','next_own_order_played','next_own_unit_deployed','own_unit_deployed','enemy_unit_deployed','own_order_played','enemy_order_played','own_card_played','enemy_card_played','after_attacked','own_unit_moved','enemy_unit_moved','on_kill','on_attacked','on_damaged','on_stack_gained','after_attack','after_move','after_action','own_unit_died','enemy_unit_died','on_attack','own_unit_entered','enemy_unit_entered','own_unit_attacked_hq','enemy_unit_attacked_hq','own_unit_became_veteran','enemy_unit_became_veteran','on_veteran','own_unit_attacked','enemy_unit_attacked','own_unit_retreated','enemy_unit_retreated','own_unit_returned','enemy_unit_returned','on_leave','when_condition','on_activate'].includes(ability.trigger)) fail('SEMANTIC_VALIDATION_FAILED', '选定目标仅可用于部署、被召唤、阵亡或己方回合效果。'); }
       if (!template && effect.amount?.stat === 'source_base_health' && definition.kind !== 'unit') fail('SEMANTIC_VALIDATION_FAILED', '初始防御力只能读取来源单位卡牌。');
       if (effect.target === 'self' && (['on_death','on_reveal'].includes(ability.trigger) || (!template && definition.kind !== 'unit'))) fail('SEMANTIC_VALIDATION_FAILED', '此效果时机没有可用的自身单位。');
@@ -352,6 +407,7 @@ const semantics = (definition, template = false, allowEmptyOrder = false, tokenB
       if (effect.op === 'grant_action' && effect.action === 'move' && effect.attack_target !== undefined) fail('SEMANTIC_VALIDATION_FAILED','授予移动不需要攻击对象。');
       if (effect.attack_target === 'trigger_unit' && !hasTriggerUnit(effectTrigger, template ? undefined : definition)) fail('SEMANTIC_VALIDATION_FAILED','此时机没有可攻击的触发单位。');
       if (effect.op === 'summon' && (effect.token_id === undefined) === (effect.token_ids === undefined)) fail('SEMANTIC_VALIDATION_FAILED','召唤需要且只能填写 token_id 或 token_ids 之一。');
+      if (effect.op === 'summon' && effect.row === 'trigger_unit' && (!['own_unit_died','enemy_unit_died'].includes(effectTrigger) || effect.position !== undefined)) fail('SEMANTIC_VALIDATION_FAILED','在阵亡单位的位置召唤只用于单位阵亡时，且不再填写 position。');
       if (effect.op === 'fight' && effect.target === 'chosen' && (ability.target || !template) && (ability.target ?? definition.play_target)?.side !== 'enemy') fail('SEMANTIC_VALIDATION_FAILED','战斗目标必须是敌方单位。');
       if (['search_deck','summon_from_deck'].includes(effect.op)) { plainText(effect.card_name, `/abilities/${ai}/effects/${ei}/card_name`); if (!effect.card_name.trim() || effect.card_name !== effect.card_name.trim()) fail('SEMANTIC_VALIDATION_FAILED', '检索卡牌名称不能为空或带首尾空格。'); }
       if (['summon','create_card','transform','liberate','breach'].includes(effect.op) && effect.token_id !== undefined) usedTokens.add(effect.token_id);
@@ -603,7 +659,7 @@ export function compileCard(input, registry, {allowEmptyOrder = false, allowUnus
   }
   for(const body of [definition,...definition.tokens]){
     if(body.cost_reduction&&(body.cost_reduction.per_unit===undefined)===(body.cost_reduction.per_draw===undefined))fail('SEMANTIC_VALIDATION_FAILED','减费规则需要且只能选择按单位数或按抽牌数。');
-    if(body.counter_filter!=null&&!counterTriggers(body).includes('unit_attack_changed'))fail('SEMANTIC_VALIDATION_FAILED','反制过滤条件仅用于攻击力变化反制。');
+    {const filterError=counterFilterError(body);if(filterError)fail('SEMANTIC_VALIDATION_FAILED',filterError);}
     if(body.cost_reduction?.per_unit)validatePremise({test:'compare',left:{count_units:body.cost_reduction.per_unit},cmp:'gte',right:0});
   }
   if(definition.kind==='hq')for(const adjustment of definition.draw_rule.adjustments??[]){validatePremise(adjustment.premise);if(premiseUnitQueries(adjustment.premise).length)fail('SEMANTIC_VALIDATION_FAILED','总部抽牌条件不能引用选中或自身单位。');}
@@ -636,7 +692,8 @@ export function compileCard(input, registry, {allowEmptyOrder = false, allowUnus
       else (target.abilities??=[]).push(...refAbilities(def,token.keywords[i]));
     });
   });
-  for (const body of [expanded,...expanded.tokens]) for (const ability of body.abilities||[]) for (const effect of leaves(ability.effects)) if (effect.op === 'grant_keyword') resolve({id: effect.keyword_id, version: effect.keyword_version, params: {}}, true);
+  for (const body of [expanded,...expanded.tokens]) for (const ability of body.abilities||[]) inlineGrantedKeywords(ability.effects, resolve);
+  for (const body of [expanded,...expanded.tokens]) for (const ability of body.abilities||[]) for (const effect of leaves(ability.effects)) if (effect.op === 'grant_keyword') resolve({id: effect.keyword_id, version: effect.keyword_version, params: effect.params ?? {}}, true);
   schemaCheck('card', expanded); semantics(expanded, false, allowEmptyOrder, false, allowUnusedTokens);
   const keyword_bindings = [...bindings.values()].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : a.version - b.version);
   const definition_hash = hash(definition), compiled_program = {compiler_version: 'card-compiler-1', definition_hash, keyword_bindings, expanded_definition: expanded};
@@ -696,13 +753,13 @@ export function rulesText(def) {
   for(const tier of def.cost_surcharge??[])lines.unshift(`若${premiseText(tier.premise)}，本卡费用+${tier.amount}（多档只取最高档）。`);
   if(def.cost_override)lines.unshift(`若${premiseText(def.cost_override.premise)}，本卡费用为${def.cost_override.value}。`);
   if(def.cost_reduction)lines.unshift(def.cost_reduction.per_draw?`在手牌中每抽一张牌，本卡费用减少${def.cost_reduction.amount}（最低0）。`:`本卡费用减少${unitCountText(def.cost_reduction.per_unit)}×${def.cost_reduction.amount}（最低0，出牌前计算）。`);
-  if (def.kind === 'counter') lines.unshift(`伏置：${counterTriggers(def).map(t=>t==='unit_attack_changed'&&def.counter_filter?attackChangeText(def.counter_filter,true):counterNames[t]).join('或')}触发一次，触发时扣费；下次己方回合开始未触发则返回手牌。`);
+  if (def.kind === 'counter') lines.unshift(`伏置：${counterTriggers(def).map(t=>t==='unit_attack_changed'&&def.counter_filter?attackChangeText(def.counter_filter,true):counterEvents.includes(t)?counterEventText(t,def.counter_filter):counterNames[t]).join('或')}触发一次，触发时扣费；下次己方回合开始未触发则返回手牌。`);
   if(def.damage_bonuses?.length)lines.push('效果伤害：'+bonusText(def.damage_bonuses,keyword)+'。');
   if(def.rampage)lines.push(rampageText(def));
   const effect = (e, ability) => {
     const selector = ability.target ?? def.play_target;
-    if(e.op==='select_units'&&e.random)return `随机选择${e.max}个${e.side==='ally'?'友方':e.side==='enemy'?'敌方':''}${e.unit_filter?.name_contains?`【${e.unit_filter.name_contains}】`:''}单位`;
-    if(e.op==='select_units')return `选择${e.min}～${e.max}个${e.side==='ally'?'友方':e.side==='enemy'?'敌方':''}${e.unit_filter?.name_contains?`【${e.unit_filter.name_contains}】`:''}单位`;
+    if(e.op==='select_units'&&e.random)return `随机选择${e.max}个${e.side==='ally'?'友方':e.side==='enemy'?'敌方':''}${e.unit_filter?.name_contains?`【${e.unit_filter.name_contains}】`:''}单位${e.same_controller?'（同一方）':''}`;
+    if(e.op==='select_units')return `选择${e.min}～${e.max}个${e.side==='ally'?'友方':e.side==='enemy'?'敌方':''}${e.unit_filter?.name_contains?`【${e.unit_filter.name_contains}】`:''}单位${e.same_controller?'（同一方）':''}`;
     let target = e.target === 'chosen' && selector ? `${ability.target && ['on_death','own_turn_start','own_turn_end','opponent_turn_start','opponent_turn_end','next_own_turn_start','next_opponent_turn_start','next_own_order_played','next_own_unit_deployed','own_unit_deployed','enemy_unit_deployed','own_order_played','enemy_order_played','own_card_played','enemy_card_played','after_attacked','own_unit_moved','enemy_unit_moved','on_kill','on_attacked','on_damaged','on_stack_gained','after_attack','after_move','after_action','own_unit_died','enemy_unit_died','on_attack','own_unit_entered','enemy_unit_entered','own_unit_attacked_hq','enemy_unit_attacked_hq','own_unit_became_veteran','enemy_unit_became_veteran','on_veteran','own_unit_attacked','enemy_unit_attacked','own_unit_retreated','enemy_unit_retreated','own_unit_returned','enemy_unit_returned','on_leave'].includes(ability.trigger) && (selector.timing??'deploy')==='deploy'?'部署时选定的':'所选'}${selectorText(selector)}` : ['adjacent_to_chosen','chosen_and_adjacent'].includes(e.target)&&selector?`所选${selectorText(selector)}${e.target==='chosen_and_adjacent'?'及其':'的'}左右相邻单位`:(e.target==='selected_units'?'所选单位':targets[e.target]), duration = ability.trigger==='while_active' ? '' : e.duration === 'end_of_turn' ? '本回合' : e.duration === 'match' ? '永久' : e.duration==='next_own_turn_start'?'直到下个己方回合开始':e.duration==='next_opponent_turn_end'?'直到下个敌方回合结束':'在场期间';
     if(e.unit_filter)target+=({front:'中前线的',support:'中后援线的'})[e.unit_filter.row]??'';
     if(e.unit_filter)target+=filterDetail(e.unit_filter);
@@ -735,7 +792,7 @@ export function rulesText(def) {
       case 'become_veteran': return `使${target}升为老兵`;
       case 'take_control': return `控制${target}（${{end_of_turn:'本回合',next_own_turn_start:'直到己方下回合开始',battle:'直到离场'}[e.duration]}）`;
       case 'grant_ability': return `${target}获得“${rulesText({...def,kind:'unit',keywords:[],play_target:null,abilities:[e.ability]})}”（${duration}）`;
-      case 'grant_keyword': return `${target}获得${keyword(e.keyword_id)?.name??e.keyword_id}（${duration}）`;
+      case 'grant_keyword': return `${target}获得${keyword(e.keyword_id)?.name??e.keyword_id}${grantedParamsText(e)}（${duration}）`;
       case 'set_attack_limit': return `${target}每回合最多攻击 ${e.attacks} 次（${duration}）`;
       case 'remove_hand': return e.card_name===undefined?`移除${e.player==='owner'?'己方':'敌方'}全部手牌`:`移除${e.player==='owner'?'己方':'敌方'}手牌中的所有【${e.card_name}】`;
       case 'salvage_copy': return `将本卡的收缴副本（1/1，费用至多1，无罪孽）加入${e.player==='owner'?'己方':'敌方'}手牌`;
@@ -759,7 +816,7 @@ export function rulesText(def) {
       case 'shuffle_into_deck': return `将${target}${e.position==='top'?'放到':e.position==='bottom'?'放到':'洗入'}${e.deck==='owner'?'其拥有者的':'己方'}牌库${e.position==='top'?'顶':e.position==='bottom'?'底':''}，不触发阵亡`;
       case 'tax_opponent_plays': return `下个敌方回合，敌方打出${({unit:'单位牌',order:'指令牌',any:'卡牌'})[e.card_kind]}的费用+${e.amount}`+(e.refund_per?`；己方下个回合开始时，敌方每因此多支付${e.refund_per}点，获得1点指挥点（可超过资源槽）`:'');
       case 'fight': return `${e.source==='summoned'?'刚召唤的单位':'自身'}与${target}交战`;
-      case 'swap_position': return `自身与${target}交换位置`;
+      case 'swap_position': return e.with==='each_other'?'使所选的两个单位交换位置':`自身与${target}交换位置`;
       case 'move_unit': return `使${target}移动到${e.row==='front'?'前线':'后援线'}（不算主动移动）`;
       case 'redirect_attack': return `使本次攻击改为攻击${target}`;
       case 'grant_action': return e.action==='attack'?`${target}立即主动攻击${({trigger_unit:'触发单位',enemy_hq:'敌方总部',random_enemy_unit:'随机敌方单位',random_enemy_target:'随机敌方目标'})[e.attack_target]}（不消耗行动费和次数）`:`${target}立即主动移动到前线（不消耗行动费和次数）`;
@@ -788,7 +845,7 @@ export function rulesText(def) {
       case 'search_deck': return `从己方牌组将 ${e.amount} 张【${e.card_name}】加入手牌`;
       case 'summon_from_deck': return `从己方牌组召唤 ${e.amount} 张【${e.card_name}】单位到后援线`;
       case 'create_card': { const t = def.tokens.find(t => t.token_id === e.token_id); return `将 ${e.amount} 张【${t.name}】加入${e.player==='owner'?'己方':'敌方'}手牌`; }
-      case 'summon': { const names = (e.token_ids ?? [e.token_id]).map(id => { const t = def.tokens.find(t => t.token_id === id); return `${t.name}（${t.attack}/${t.health}，行动费${t.operation_cost??1}）`; }); const place = e.position === 'beside_hq' ? '己方总部旁' : '己方后援线'; return names.length > 1 ? `在${place}随机召唤 ${e.amount} 个${names.join('或')}之一` : `在${place}召唤 ${e.amount} 个${names[0]}`; }
+      case 'summon': { const names = (e.token_ids ?? [e.token_id]).map(id => { const t = def.tokens.find(t => t.token_id === id); return `${t.name}（${t.attack}/${t.health}，行动费${t.operation_cost??1}）`; }); const place = e.position === 'beside_hq' ? '己方总部旁' : e.row === 'trigger_unit' ? '阵亡单位原来的位置' : '己方后援线'; return names.length > 1 ? `在${place}随机召唤 ${e.amount} 个${names.join('或')}之一` : `在${place}召唤 ${e.amount} 个${names[0]}`; }
     }
   };
   for (const a of def.abilities) lines.push(`${a.zone==='hand'?'手牌中，':''}${a.trigger==='on_keyword_lost'?`失去${builtinDefinitions.find(d=>d.id===a.keyword_id)?.name??a.keyword_id}时`:a.trigger==='while_active'&&def.kind==='field'?'场地生效期间':a.trigger==='on_play'?(def.kind==='unit'?'部署时':def.kind==='field'?'生效时':'使用时'):a.after_turns>1?`${a.trigger==='next_own_turn_start'?'己方':'敌方'}第${a.after_turns}个后续回合开始`:(a.trigger==='unit_attack_changed'?attackChangeText(a.event_filter):a.event_scope==='self'?triggers[a.trigger].replace(/^(友方单位|己方部署其他单位)/,'自身'):a.event_scope==='other'?triggers[a.trigger].replace(/^友方单位/,'其他友方单位'):triggers[a.trigger])}${a.occurrence?`（第${a.occurrence}次）`:''}${a.trigger==='on_stack_gained'?`（${a.stack}）`:''}${a.damage_step?`（每累计损失${a.damage_step}防御）`:""}${a.limit?`（${a.limit_scope==='turn'?'每回合':''}最多${a.limit}次）`:""}：${a.premise ? `若${premiseText(a.premise)}，则` : ""}${a.repeat!==undefined?`重复${a.repeat?.count_units?unitCountText(a.repeat.count_units):a.repeat}次（次数先锁定）：`:''}${a.effects.map(e => a.trigger === 'while_active' ? effect(e, a).replace('（）', '') : effect(e, a)).join('；')}。`);

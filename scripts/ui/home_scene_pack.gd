@@ -12,7 +12,7 @@ extends RefCounted
 const CATALOG := "res://assets/home_scenes/catalog.json"
 ## homeserver first (Caddy serves /srv/chao/scenes there), the GitHub release as fallback. CHAO_SCENE_PACK_URL
 ## replaces both, for testing with a local server.
-const ROOTS := ["https://chao.xiangwu.cc/scenes/", "https://github.com/xiangwu738-design/Chao/releases/download/scene-pack-1/"]
+const ROOTS := ["https://chao.xiangwu.cc/scenes/"]
 const LIMIT := 24 * 1024 * 1024
 static var directory := "user://home-scenes"
 static var _catalog: Dictionary = {}

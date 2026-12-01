@@ -595,8 +595,8 @@ func _make_rules_text() -> String:
 	if not _is_unit(): rule = rule.trim_prefix("部署：").trim_prefix("登场：")
 	if spec.get("kind") == "counter":
 		rule = rule.replace("伏置：", "").replace("触发一次。", "：").replace("触发时：", "")
-		if spec.get("counter_trigger") == "enemy_order_played": rule = rule.replace("取消本次指令或总部攻击", "取消该指令")
-		elif spec.get("counter_trigger") == "enemy_hq_attacked": rule = rule.replace("取消本次指令或总部攻击", "取消该次攻击")
+		if spec.get("counter_trigger") in ["enemy_order_played","order_played"]: rule = rule.replace("取消本次指令或总部攻击", "取消该指令")
+		elif spec.get("counter_trigger") in ["enemy_hq_attacked","unit_attacks","unit_attacked"]: rule = rule.replace("取消本次指令或总部攻击", "取消该次攻击")
 	return rule
 
 func _rules_has_orphan_tail(value: String, font: Font, fs: int) -> bool:

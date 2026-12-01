@@ -292,6 +292,73 @@ static func _discard_before_cost_filter(effects: Array, prior: bool = false) -> 
 		if e.op == "discard" and int(e.amount) == 1: seen = true
 	return true
 
+## #186: " 2" for {"params":{"n":2}}; empty when the grant has no parameters.
+static func granted_params_text(effect: Dictionary) -> String:
+	var values := PackedStringArray()
+	for key in effect.get("params", {}): values.append(str(int(effect.params[key])) if effect.params[key] is float or effect.params[key] is int else str(effect.params[key]))
+	return "" if values.is_empty() else " " + " ".join(values)
+
+## Effect lists nested directly under one effect: choice options, branches, schedules and at_zero branches.
+static func _child_effect_lists(e: Dictionary) -> Array:
+	var lists: Array = []
+	if e.get("op") == "choose_effect":
+		for option in e.options: lists.append(option.effects)
+	elif e.get("op") == "if_destroyed":
+		for tier in e.get("tiers", []): lists.append(tier.effects)
+	elif e.get("op") == "modify_player_counter":
+		for branch in e.get("at_zero", []): lists.append(branch.effects)
+	elif e.get("op") in ["if_drawn","if_killed","schedule"]: lists.append(e.effects)
+	return lists
+
+## #186: granting a registered standard.* / custom.* keyword expands its template here, the way a printed template
+## keyword expands into abilities: every template ability must be on_play with self-targeted effects, which then
+## act on the grant's target (with its unit_filter and duration). Core keywords stay ordinary grants.
+static func _inline_granted_keywords(expanded: Dictionary, registry: Dictionary, bindings: Dictionary) -> String:
+	for body in [expanded] + expanded.tokens:
+		for ability in body.get("abilities", []):
+			var error := _inline_keyword_list(ability.effects, registry, bindings)
+			if not error.is_empty(): return error
+	return ""
+
+static func _inline_keyword_list(effects: Array, registry: Dictionary, bindings: Dictionary) -> String:
+	var index := 0
+	while index < effects.size():
+		var e: Dictionary = effects[index]
+		for child in _child_effect_lists(e):
+			var error := _inline_keyword_list(child, registry, bindings)
+			if not error.is_empty(): return error
+		if e.op != "grant_keyword" or str(e.keyword_id).begins_with("core."):
+			if e.op == "grant_keyword" and not e.get("params", {}).is_empty(): return "内置词条没有参数"
+			index += 1
+			continue
+		var identity: String = str(e.keyword_id) + "@" + str(int(e.keyword_version))
+		if not registry.has(identity): return "动态授予词条未登记"
+		var keyword: Dictionary = registry[identity]
+		if keyword.implementation.kind != "template": return "只能授予模板词条（如庇护、重甲）或内置词条"
+		var params: Dictionary = e.get("params", {})
+		if params.size() != keyword.parameters.size(): return "词条参数数量不匹配：" + identity
+		for name in keyword.parameters:
+			if not params.has(name) or not _valid_parameter(params[name], keyword.parameters[name]): return "词条参数范围错误：" + name
+		var inlined: Array = []
+		for ability in _substitute(keyword.implementation.abilities, params):
+			if ability.trigger != "on_play" or ability.keys().any(func(k): return not k in ["trigger","effects"]): return "只能授予登场时生效、没有条件的模板词条"
+			for inner in ability.effects:
+				if inner.get("target") != "self": return "授予的模板词条只能作用于自身"
+				if inner.op == "grant_keyword" and not str(inner.keyword_id).begins_with("core."): return "模板词条不能再授予模板词条"
+				var copy: Dictionary = inner.duplicate(true)
+				copy.target = e.target
+				if e.has("unit_filter"):
+					if copy.has("unit_filter"): return "模板词条自带单位筛选，不能再加筛选"
+					copy["unit_filter"] = e.unit_filter.duplicate(true)
+				if copy.has("duration"): copy.duration = e.duration
+				elif e.duration != "battle": return "该词条只能在场期间授予"
+				inlined.append(copy)
+		bindings[identity] = {"id": keyword.id, "version": keyword.version, "definition_hash": sha(keyword)}
+		effects.remove_at(index)
+		for offset in inlined.size(): effects.insert(index + offset, inlined[offset])
+		index += inlined.size()
+	return ""
+
 static func _effect_paths(effects: Array) -> Array:
 	var paths: Array = [[]]
 	for e in effects:
@@ -449,6 +516,8 @@ static func compile_card(definition: Dictionary, keyword_definitions: Array) -> 
 				if body.get("kind", "unit") != "unit":
 					return _failure("指令与反制不能持有单位 builtin 词条")
 				body.keywords.append(reference)
+	var inline_error := _inline_granted_keywords(expanded, registry, bindings)
+	if not inline_error.is_empty(): return _failure(inline_error)
 	if expanded.has("veteran"):
 		if expanded.kind!="unit": return _failure("只有单位可以设置老兵形态")
 		var form: Array=expanded.tokens.filter(func(t):return t.token_id==expanded.veteran.token_id)
@@ -472,7 +541,8 @@ static func compile_card(definition: Dictionary, keyword_definitions: Array) -> 
 				if JSON.stringify(tier.premise).contains(marker): return _failure("加费条件仅查询出牌前公开场面或回合状态")
 		if body.has("cost_reduction") and body.cost_reduction.has("per_unit") == body.cost_reduction.has("per_draw"): return _failure("减费规则需要且只能选择按单位数或按抽牌数")
 		if body.has("cost_reduction") and body.cost_reduction.has("per_unit") and not _count_names_valid(body.cost_reduction.per_unit): return _failure("减费规则的单位名称筛选无效")
-		if body.get("counter_filter") != null and not "unit_attack_changed" in counter_triggers(body): return _failure("反制过滤条件仅用于攻击力变化反制")
+		var filter_error := _counter_filter_error(body)
+		if not filter_error.is_empty(): return _failure(filter_error)
 		var uses_chosen := false
 		var used_tokens := {}
 		if body.has("veteran"): used_tokens[body.veteran.token_id]=true
@@ -504,9 +574,9 @@ static func compile_card(definition: Dictionary, keyword_definitions: Array) -> 
 				var target: String = effect.get("target", "")
 				if target == "self" and (body.get("kind", "unit") != "unit" or ability.trigger in ["on_death", "on_reveal"]):
 					return _failure("指令或死亡触发不能使用 self")
-				if target == "trigger_unit" and (not effect_trigger in ["on_reveal","own_unit_deployed","next_own_unit_deployed","enemy_unit_deployed","after_attacked","own_unit_moved","enemy_unit_moved","on_kill","on_attacked","on_damaged","on_stack_gained","after_attack","after_move","after_action","on_attack","own_unit_entered","enemy_unit_entered","own_unit_attacked_hq","enemy_unit_attacked_hq","own_unit_became_veteran","enemy_unit_became_veteran","on_veteran","own_unit_attacked","enemy_unit_attacked","own_unit_retreated","enemy_unit_retreated","own_unit_returned","enemy_unit_returned","on_leave","unit_attack_changed"] or (effect_trigger == "on_reveal" and "enemy_order_played" in counter_triggers(body))):
+				if target == "trigger_unit" and (not effect_trigger in ["on_reveal","own_unit_deployed","next_own_unit_deployed","enemy_unit_deployed","after_attacked","own_unit_moved","enemy_unit_moved","on_kill","on_attacked","on_damaged","on_stack_gained","after_attack","after_move","after_action","on_attack","own_unit_entered","enemy_unit_entered","own_unit_attacked_hq","enemy_unit_attacked_hq","own_unit_became_veteran","enemy_unit_became_veteran","on_veteran","own_unit_attacked","enemy_unit_attacked","own_unit_retreated","enemy_unit_retreated","own_unit_returned","enemy_unit_returned","on_leave","unit_attack_changed"] or (effect_trigger == "on_reveal" and _counter_lacks_unit(body))):
 					return _failure("触发单位仅用于部署或总部攻击反制")
-				if effect.op == "cancel_action" and (effect_trigger != "on_reveal" or not _counter_all(body, ["enemy_order_played","enemy_hq_attacked","enemy_unit_attacked"])):
+				if effect.op == "cancel_action" and (effect_trigger != "on_reveal" or not _counter_all(body, ["enemy_order_played","enemy_hq_attacked","enemy_unit_attacked","order_played","unit_attacks","unit_attacked"])):
 					return _failure("取消行动仅用于指令或总部攻击反制")
 				if effect in _unbound_effects(ability.effects) and _effect_chooses(effect):
 					if not ability.trigger in ["on_play", "on_reveal", "on_death", "on_summon", "own_turn_start", "own_turn_end", "opponent_turn_start", "opponent_turn_end", "next_own_turn_start", "next_opponent_turn_start", "next_own_order_played","next_own_unit_deployed", "own_unit_deployed", "enemy_unit_deployed", "own_order_played", "enemy_order_played", "own_card_played", "enemy_card_played", "after_attacked","own_unit_moved","enemy_unit_moved","on_kill","on_attacked", "on_damaged", "on_stack_gained","after_attack","after_move","after_action","own_unit_died","enemy_unit_died","on_attack","own_unit_entered","enemy_unit_entered","own_unit_attacked_hq","enemy_unit_attacked_hq","own_unit_became_veteran","enemy_unit_became_veteran","on_veteran","own_unit_attacked","enemy_unit_attacked","own_unit_retreated","enemy_unit_retreated","own_unit_returned","enemy_unit_returned","on_leave","when_condition","on_activate"]:
@@ -538,6 +608,7 @@ static func compile_card(definition: Dictionary, keyword_definitions: Array) -> 
 				if effect.op == "grant_action" and effect.get("action") == "move" and effect.has("attack_target"): return _failure("授予移动不需要攻击对象")
 				if effect.get("attack_target") == "trigger_unit" and not _has_trigger_unit(effect_trigger, body): return _failure("此时机没有可攻击的触发单位")
 				if effect.op == "summon" and effect.has("token_id") == effect.has("token_ids"): return _failure("召唤需要且只能填写 token_id 或 token_ids 之一")
+				if effect.op == "summon" and effect.get("row") == "trigger_unit" and (not effect_trigger in ["own_unit_died","enemy_unit_died"] or effect.has("position")): return _failure("在阵亡单位的位置召唤只用于单位阵亡时，且不再填写 position")
 				if effect.op == "fight" and effect.target == "chosen":
 					var selector: Dictionary = ability.get("target",body.get("play_target",{}) if body.get("play_target") != null else {})
 					if selector.get("side") != "enemy": return _failure("战斗目标必须是敌方单位")
@@ -635,6 +706,33 @@ static func counter_triggers(body: Dictionary) -> Array:
 	if value is Array: return value
 	return [] if value == null else [str(value)]
 
+## #193: counter events named without a side; counter_filter picks the side and row.
+const COUNTER_EVENTS := ["unit_deployed","unit_entered_hand","unit_moved","unit_attacks","unit_attacked","unit_died","unit_ability_triggered","unit_liberated","unit_retreated","order_played","order_entered_hand","counter_placed","counter_entered_hand","field_played","field_entered_hand","field_ability_triggered"]
+## Counter events that carry no unit for trigger_unit.
+const COUNTER_EVENTS_WITHOUT_UNIT := ["enemy_order_played","order_played","unit_entered_hand","order_entered_hand","counter_placed","counter_entered_hand","field_played","field_entered_hand","field_ability_triggered"]
+
+## #193: "对方前线单位阵亡后" for unit_died with {"side":"enemy","row":"front"}.
+static func counter_event_text(event: String, filter: Variant) -> String:
+	var f: Dictionary = filter if filter is Dictionary else {}
+	var side: String = {"own":"己方","enemy":"对方"}.get(f.get("side","any"), "任意一方")
+	var unit: String = side + {"front":"前线","support":"后援线"}.get(f.get("row","any"), "") + "单位"
+	return {"unit_deployed":unit+"部署后","unit_entered_hand":side+"单位卡加入手牌后","unit_moved":unit+"移动后","unit_attacks":unit+"发起攻击时","unit_attacked":unit+"被攻击时","unit_died":unit+"阵亡后","unit_ability_triggered":unit+"能力结算后","unit_liberated":unit+"解放后","unit_retreated":unit+"撤退后","order_played":side+"打出指令时","order_entered_hand":side+"指令卡加入手牌后","counter_placed":side+"伏置反制后","counter_entered_hand":side+"反制卡加入手牌后","field_played":side+"放置场地后","field_entered_hand":side+"场地卡加入手牌后","field_ability_triggered":side+"场地效果结算后"}.get(event, event)
+
+## Whether any of a counter's triggers has no unit to address as trigger_unit.
+static func _counter_lacks_unit(body: Dictionary) -> bool:
+	return counter_triggers(body).any(func(t): return t in COUNTER_EVENTS_WITHOUT_UNIT)
+
+## #193: counter_filter applies to unit_attack_changed and the side-free events; direction only to attack changes,
+## a row only to events about a unit on the field.
+static func _counter_filter_error(body: Dictionary) -> String:
+	var filter: Variant = body.get("counter_filter")
+	if filter == null: return ""
+	var triggers := counter_triggers(body)
+	if not triggers.any(func(t): return t == "unit_attack_changed" or t in COUNTER_EVENTS): return "反制过滤条件仅用于攻击力变化或不分敌我的反制时机"
+	if filter.get("direction", "any") != "any" and not "unit_attack_changed" in triggers: return "攻击力升降方向仅用于攻击力变化"
+	if filter.get("row", "any") != "any" and not triggers.any(func(t): return t == "unit_attack_changed" or t in COUNTER_EVENTS and t.begins_with("unit_") and t != "unit_entered_hand"): return "阵线筛选仅用于场上单位的时机"
+	return ""
+
 ## Whether a counter has triggers and every one of them is allowed.
 static func _counter_all(body: Dictionary, allowed: Array) -> bool:
 	var triggers := counter_triggers(body)
@@ -642,7 +740,7 @@ static func _counter_all(body: Dictionary, allowed: Array) -> bool:
 
 ## Triggers whose event carries a unit that effects can address as trigger_unit.
 static func _has_trigger_unit(trigger: String, body: Dictionary) -> bool:
-	if trigger == "on_reveal": return not "enemy_order_played" in counter_triggers(body)
+	if trigger == "on_reveal": return not _counter_lacks_unit(body)
 	return trigger in ["own_unit_deployed","next_own_unit_deployed","enemy_unit_deployed","after_attacked","own_unit_moved","enemy_unit_moved","on_kill","on_attacked","on_damaged","on_stack_gained","after_attack","after_move","after_action","on_attack","own_unit_entered","enemy_unit_entered","own_unit_attacked_hq","enemy_unit_attacked_hq","own_unit_became_veteran","enemy_unit_became_veteran","on_veteran","own_unit_attacked","enemy_unit_attacked","own_unit_retreated","enemy_unit_retreated","own_unit_returned","enemy_unit_returned","on_leave","unit_attack_changed"]
 
 static func canonical(value: Variant) -> String:
@@ -803,7 +901,7 @@ static func rules_text(card: Dictionary) -> String:
 		var counter_names := {"enemy_unit_deployed":"对方部署单位后", "enemy_order_played":"对方打出指令时", "enemy_unit_attacked":"对方攻击友方单位时", "enemy_hq_attacked":"对方攻击己方总部时", "enemy_unit_acted":"对方单位主动攻击或移动后", "enemy_unit_moved_to_front":"对方单位主动移动到前线后", "enemy_unit_ability_triggered":"对方单位能力结算后", "unit_attack_changed":"单位攻击力变化时"}
 		var whens := PackedStringArray()
 		for when in counter_triggers(definition):
-			whens.append(attack_change_text(definition.counter_filter, true) if when == "unit_attack_changed" and definition.get("counter_filter") is Dictionary else str(counter_names.get(when, "")))
+			whens.append(attack_change_text(definition.counter_filter, true) if when == "unit_attack_changed" and definition.get("counter_filter") is Dictionary else counter_event_text(when, definition.get("counter_filter")) if when in COUNTER_EVENTS else str(counter_names.get(when, "")))
 		var counter_when: String = "或".join(whens)
 		lines.append("伏置：%s触发一次，触发时扣费；下次己方回合开始未触发则返回手牌。" % counter_when)
 	for keyword in definition.get("keywords", []):
@@ -826,7 +924,9 @@ static func rules_text(card: Dictionary) -> String:
 			var amount_text := _numeric_text(effect.get("amount", 0))
 			var duration := "" if ability.trigger == "while_active" else "本回合" if effect.get("duration", "battle") == "end_of_turn" else "永久" if effect.get("duration") == "match" else "直到下个己方回合开始" if effect.get("duration")=="next_own_turn_start" else "直到下个敌方回合结束" if effect.get("duration")=="next_opponent_turn_end" else "在场期间"
 			match effect.op:
-				"select_units": effects.append(("随机选择%d个%s%s单位" % [effect.max,"友方" if effect.side=="ally" else "敌方" if effect.side=="enemy" else "","【%s】"%effect.unit_filter.name_contains if effect.get("unit_filter",{}).has("name_contains") else ""]) if effect.get("random",false) else"选择%d～%d个%s%s单位" % [effect.min,effect.max,"友方" if effect.side=="ally" else "敌方" if effect.side=="enemy" else "","【%s】"%effect.unit_filter.name_contains if effect.get("unit_filter",{}).has("name_contains") else ""])
+				"select_units":
+					effects.append(("随机选择%d个%s%s单位" % [effect.max,"友方" if effect.side=="ally" else "敌方" if effect.side=="enemy" else "","【%s】"%effect.unit_filter.name_contains if effect.get("unit_filter",{}).has("name_contains") else ""]) if effect.get("random",false) else"选择%d～%d个%s%s单位" % [effect.min,effect.max,"友方" if effect.side=="ally" else "敌方" if effect.side=="enemy" else "","【%s】"%effect.unit_filter.name_contains if effect.get("unit_filter",{}).has("name_contains") else ""])
+					if effect.get("same_controller",false): effects[effects.size()-1] += "（同一方）"
 				"if_destroyed":
 					var tiers := PackedStringArray()
 					for tier in effect.tiers: tiers.append("消灭至少%d个时，%s" % [int(tier.min), choice_text({"effects":tier.effects},definition,ability)])
@@ -897,7 +997,7 @@ static func rules_text(card: Dictionary) -> String:
 					var shell: Dictionary=definition.duplicate(true)
 					shell.kind="unit";shell.keywords=[];shell.play_target=null;shell.abilities=[effect.ability]
 					effects.append("%s获得“%s”（%s）" % [target,rules_text(shell),duration])
-				"grant_keyword": effects.append("%s获得%s%s" % [target, keyword_name(effect.keyword_id), "（%s）" % duration if not duration.is_empty() else ""])
+				"grant_keyword": effects.append("%s获得%s%s%s" % [target, keyword_name(effect.keyword_id), granted_params_text(effect), "（%s）" % duration if not duration.is_empty() else ""])
 				"set_attack_limit": effects.append("%s使%s每回合最多攻击%d次" % [duration, target, effect.attacks])
 				"modify_stacks": effects.append("%s%s%+d%s" % [target, "重甲" if effect.stack=="heavy_armor" else effect.stack+"层数", effect.amount, "（%s）" % duration if not duration.is_empty() else ""])
 				"set_stacks": effects.append("%s使%s%s设为%s" % [duration, target, "重甲" if effect.stack=="heavy_armor" else effect.stack+"层数", _unit_value_text(effect.amount) if _is_unit_query(effect.amount) else str(int(effect.amount))])
@@ -919,7 +1019,7 @@ static func rules_text(card: Dictionary) -> String:
 				"modify_play_cost": effects.append("己方%s%s费用%+d（最低0）" % ["每回合打出的第一张" if effect.get("first_each_turn",false) else "打出的", hand_filter_text(effect.get("filter",{}), "牌"), effect.cost_delta])
 				"remove_abilities": effects.append("使%s失去%s能力%s" % [target, "“%s”" % str(triggers.get(effect.trigger, effect.trigger)), "（本回合）" if effect.duration=="end_of_turn" else ""])
 				"fight": effects.append("%s与%s交战" % ["刚召唤的单位" if effect.get("source") == "summoned" else "自身", target])
-				"swap_position": effects.append("自身与%s交换位置" % target)
+				"swap_position": effects.append("使所选的两个单位交换位置" if effect.get("with") == "each_other" else "自身与%s交换位置" % target)
 				"move_unit": effects.append("使%s移动到%s（不算主动移动）" % [target, "前线" if effect.row == "front" else "后援线"])
 				"redirect_attack": effects.append("使本次攻击改为攻击%s" % target)
 				"grant_action": effects.append(("%s立即主动攻击%s（不消耗行动费和次数）" % [target, {"trigger_unit":"触发单位","enemy_hq":"敌方总部","random_enemy_unit":"随机敌方单位","random_enemy_target":"随机敌方目标"}.get(effect.get("attack_target"), "")]) if effect.action == "attack" else ("%s立即主动移动到前线（不消耗行动费和次数）" % target))
@@ -980,7 +1080,7 @@ static func rules_text(card: Dictionary) -> String:
 									flags.append(keyword_name(keyword.id))
 								name = "%s（%d/%d，行动费%d%s）" % [token.name, token.attack, token.health, int(token.get("operation_cost",1)), "，" + "、".join(flags) if not flags.is_empty() else ""]
 						names.append(name)
-					var place := "己方总部旁" if effect.get("position") == "beside_hq" else "己方后援线"
+					var place := "己方总部旁" if effect.get("position") == "beside_hq" else "阵亡单位原来的位置" if effect.get("row") == "trigger_unit" else "己方后援线"
 					if names.size() > 1: effects.append("在%s随机召唤%d个%s之一" % [place, effect.amount, "或".join(names)])
 					else: effects.append("在%s召唤%d个%s" % [place, effect.amount, names[0]])
 		lines.append(("手牌中，" if ability.get("zone")=="hand" else "")+("场地生效期间" if ability.trigger=="while_active" and definition.get("kind")=="field" else ("%s第%d个后续回合开始" % ["己方" if ability.trigger=="next_own_turn_start" else "敌方",ability.after_turns]) if int(ability.get("after_turns",1))>1 else ("失去"+keyword_name(ability.keyword_id)+"时" if ability.trigger=="on_keyword_lost" else attack_change_text(ability.get("event_filter")) if ability.trigger=="unit_attack_changed" else str(triggers[ability.trigger])).replace("友方单位","自身" if ability.get("event_scope")=="self" else "其他友方单位" if ability.get("event_scope")=="other" else "友方单位")) + ("（%s）" % ability.stack if ability.trigger=="on_stack_gained" else "") + ("（第%d次）" % ability.occurrence if ability.has("occurrence") else "") + ("（每累计损失%d防御）" % int(ability.damage_step) if ability.has("damage_step") else "") + ("（%s最多%d次）" % ["每回合" if ability.get("limit_scope")=="turn" else "",int(ability.limit)] if ability.has("limit") else "") + "：" + ("若" + premise_text(ability.premise) + "，则" if ability.has("premise") else "") + ("重复%s次（次数先锁定）：" % (count_text(ability.repeat.count_units) if ability.repeat is Dictionary else str(ability.repeat)) if ability.has("repeat") else "") + "；".join(effects))
@@ -1077,6 +1177,11 @@ static func _extended_error(a: Dictionary, body: Dictionary = {}) -> String:
 		var prior: Array=a.effects.slice(0,i)
 		if e.op=="select_units" and (e.min>e.max or prior.any(func(x):return x.op=="select_units") or a.trigger=="while_active"): return "每组最多一次多选，数量范围须有效"
 		if e.get("target")=="selected_units" and not prior.any(func(x):return x.op=="select_units"): return "本组须先选择多个单位"
+		# #188: two selected units of one side trade places; an order needs no unit of its own on the field.
+		if e.op=="swap_position" and (e.with=="each_other") != (e.target=="selected_units"): return "交换两个所选单位请写 target: selected_units 和 with: each_other"
+		if e.op=="swap_position" and e.with=="each_other":
+			var picks: Array = prior.filter(func(x):return x.op=="select_units")
+			if picks.is_empty() or int(picks.back().min)!=2 or int(picks.back().max)!=2 or picks.back().side=="any" and not picks.back().get("same_controller",false): return "交换两个所选单位需要本组先选择恰好 2 个同一方的单位（side 为 ally/enemy，或加 same_controller: true）"
 		for key in ["amount","attack_delta","health_delta","value"]:
 			if e.get(key) is Dictionary and e[key].get("stat") in ["destroyed_attack_total","destroyed_health_total"] and not prior.any(func(x):return x.op=="destroy"): return "被消灭单位的攻防合计需要本组先消灭单位"
 		if e.get("unit_filter") is Dictionary and e.unit_filter.get("not_chosen",false) and not body.is_empty() and not (a.has("target") or a.trigger=="on_play" and body.get("play_target") != null): return "“所选单位除外”需要卡牌或能力选择一个单位"
@@ -1100,11 +1205,11 @@ static func _extended_error(a: Dictionary, body: Dictionary = {}) -> String:
 		if e.op=="temporarily_remove" and e.return_when=="source_leaves" and not body.is_empty() and body.get("kind")!="unit": return "来源离场归还需要单位来源"
 		if e.op=="temporarily_remove" and e.has("return_cost") and e.destination!="hand": return "归还费用仅用于返回手牌"
 		if e.op=="summon_origin" and not body.is_empty() and body.get("kind")!="unit": return "召唤原型仅用于单位"
-		if e.get("target")=="attack_target" and not (a.trigger in ["on_attack","after_attack","after_action"] or a.trigger=="on_reveal" and (body.is_empty() or _counter_all(body, ["enemy_unit_attacked"]))): return "该时机没有攻击目标"
+		if e.get("target")=="attack_target" and not (a.trigger in ["on_attack","after_attack","after_action"] or a.trigger=="on_reveal" and (body.is_empty() or _counter_all(body, ["enemy_unit_attacked","unit_attacked"]))): return "该时机没有攻击目标"
 		for v in [e.get("amount"),e.get("attack_delta"),e.get("health_delta"),e.get("value")]:
 			if v is Dictionary and (v.has("unit_stat") or v.has("keyword_param")):
 				var read: Dictionary = v.get("unit_stat",v.get("keyword_param",{}))
-				if read.target=="attack_target" and not (a.trigger in ["on_attack","after_attack","after_action"] or a.trigger=="on_reveal" and (body.is_empty() or _counter_all(body, ["enemy_unit_attacked"]))): return "该时机没有攻击目标"
+				if read.target=="attack_target" and not (a.trigger in ["on_attack","after_attack","after_action"] or a.trigger=="on_reveal" and (body.is_empty() or _counter_all(body, ["enemy_unit_attacked","unit_attacked"]))): return "该时机没有攻击目标"
 				if read.target=="effect_target" and not e.op in ["set_attack","damage","heal","modify_stats","modify_stacks","set_stacks"]: return "结算目标属性仅用于设置攻击力"
 		if e.op=="schedule":
 			if e.get("repeat")=="each_event" and not e.trigger in ["next_own_unit_deployed","next_own_order_played","next_own_unit_entered","next_own_unit_attacked_hq"]: return "每次事件监听需要事件时机"
@@ -1216,7 +1321,7 @@ static func _extended_error(a: Dictionary, body: Dictionary = {}) -> String:
 			if q.target=="self" and not body.is_empty() and body.get("kind")!="unit":return "没有自身单位可读取"
 			var selector:Variant=a.get("target",body.get("play_target"))
 			if q.target=="chosen" and (selector==null and not body.is_empty() or selector is Dictionary and selector.get("include_hq",false)):return "读取所选单位需要不含总部的目标"
-			if q.target=="trigger_unit" and (a.trigger=="on_reveal" and "enemy_order_played" in counter_triggers(body) or a.trigger!="on_reveal" and not a.trigger in ["own_unit_deployed","next_own_unit_deployed","enemy_unit_deployed","after_attacked","own_unit_moved","enemy_unit_moved","on_kill","on_attacked","on_damaged","after_attack","after_move","after_action","on_attack","own_unit_entered","enemy_unit_entered","own_unit_attacked_hq","enemy_unit_attacked_hq","own_unit_became_veteran","enemy_unit_became_veteran","on_veteran","own_unit_attacked","enemy_unit_attacked","own_unit_retreated","enemy_unit_retreated","own_unit_returned","enemy_unit_returned","on_leave","unit_attack_changed"]):return "此事件没有可读取的触发单位"
+			if q.target=="trigger_unit" and (a.trigger=="on_reveal" and _counter_lacks_unit(body) or a.trigger!="on_reveal" and not a.trigger in ["own_unit_deployed","next_own_unit_deployed","enemy_unit_deployed","after_attacked","own_unit_moved","enemy_unit_moved","on_kill","on_attacked","on_damaged","after_attack","after_move","after_action","on_attack","own_unit_entered","enemy_unit_entered","own_unit_attacked_hq","enemy_unit_attacked_hq","own_unit_became_veteran","enemy_unit_became_veteran","on_veteran","own_unit_attacked","enemy_unit_attacked","own_unit_retreated","enemy_unit_retreated","own_unit_returned","enemy_unit_returned","on_leave","unit_attack_changed","own_unit_died","enemy_unit_died"]):return "此事件没有可读取的触发单位"
 
 	for selector in [a.get("target"),body.get("play_target")]:
 		if selector is Dictionary and (selector.has("unit_classes") or selector.has("faction_id")) and selector.get("include_hq",false): return "兵种目标不能同时选择总部"
@@ -1227,7 +1332,7 @@ static func _extended_error(a: Dictionary, body: Dictionary = {}) -> String:
 		if a.trigger == "while_active" and not _keyword_aura(a) and not (q.test=="unit_state" and q.target=="self" and q.state in ["in_front","in_support"]): return "持续状态前提支持自身前线/后援线位置；自身词条条件仅用于固定攻击力光环"
 		if q.target == "chosen" and (a.trigger != "on_play" or a.has("target") or (not body.is_empty() and (body.get("play_target") == null or body.play_target.get("include_hq",false)))): return "所选单位状态前提需要登场共用 play_target，且不包含总部"
 		if q.target == "self" and (a.trigger in ["on_death","on_reveal"] or (not body.is_empty() and body.get("kind","unit") != "unit")): return "自身状态前提需要仍在场的来源单位"
-		if q.target == "trigger_unit" and (not a.trigger in ["on_reveal","own_unit_deployed","next_own_unit_deployed","enemy_unit_deployed","after_attacked","own_unit_moved","enemy_unit_moved","on_kill","on_attacked","on_damaged","on_stack_gained","after_attack","after_move","after_action","on_attack","own_unit_entered","enemy_unit_entered","own_unit_attacked_hq","enemy_unit_attacked_hq","own_unit_became_veteran","enemy_unit_became_veteran","on_veteran","own_unit_attacked","enemy_unit_attacked","own_unit_retreated","enemy_unit_retreated","own_unit_returned","enemy_unit_returned","on_leave","unit_attack_changed"] or (a.trigger == "on_reveal" and "enemy_order_played" in counter_triggers(body))): return "此事件没有可查询的触发单位"
+		if q.target == "trigger_unit" and (not a.trigger in ["on_reveal","own_unit_deployed","next_own_unit_deployed","enemy_unit_deployed","after_attacked","own_unit_moved","enemy_unit_moved","on_kill","on_attacked","on_damaged","on_stack_gained","after_attack","after_move","after_action","on_attack","own_unit_entered","enemy_unit_entered","own_unit_attacked_hq","enemy_unit_attacked_hq","own_unit_became_veteran","enemy_unit_became_veteran","on_veteran","own_unit_attacked","enemy_unit_attacked","own_unit_retreated","enemy_unit_retreated","own_unit_returned","enemy_unit_returned","on_leave","unit_attack_changed","own_unit_died","enemy_unit_died"] or (a.trigger == "on_reveal" and _counter_lacks_unit(body))): return "此事件没有可查询的触发单位"
 	var events := ["on_keyword_lost","own_unit_deployed","enemy_unit_deployed","own_order_played","enemy_order_played","own_card_played","enemy_card_played","after_attacked","own_unit_moved","enemy_unit_moved","on_kill","on_attacked","on_damaged","on_stack_gained","after_attack","after_move","after_action","own_unit_died","enemy_unit_died","on_attack","own_unit_entered","enemy_unit_entered","own_unit_attacked_hq","enemy_unit_attacked_hq","own_unit_became_veteran","enemy_unit_became_veteran","on_veteran","own_unit_attacked","enemy_unit_attacked","own_unit_retreated","enemy_unit_retreated","own_unit_returned","enemy_unit_returned","on_leave","own_counter_triggered","any_counter_triggered","unit_attack_changed","own_counter_returned","own_kredit_slot_gained","own_accident_resolved","enemy_kredit_slot_gained"]
 	if a.has("damage_step") and a.trigger != "on_damaged": return "累计损伤阈值仅用于受伤后"
 	if a.has("event_filter") and a.trigger != "unit_attack_changed": return "事件过滤条件仅用于攻击力变化时"

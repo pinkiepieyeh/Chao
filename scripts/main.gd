@@ -3051,9 +3051,13 @@ func _bh_account_row(parent: Control) -> void:
 			_render()
 		)
 
+## Logged in from the start-up title screen: carry straight on into the game.
+func _bh_logged_in_at_startup() -> void:
+	if _boot_loading and is_instance_valid(startup) and startup.phase == "title": startup._to_link()
+
 func _bh_login_dialog() -> void:
 	var panel := _modal("登录 BHworks 账户")
-	_text(panel, "和地下城联机共用的账户。联网对战需要登录，对手会看到你的账号名；本机只保存登录凭证，不保存密码，30 天后需重新登录。", 14, MUTED)
+	_text(panel, "和地下城联机共用的账户。进入游戏和联网对战都需要登录，对手会看到你的账号名；本机只保存登录凭证，不保存密码，30 天后需重新登录。", 14, MUTED)
 	_button(panel, "在浏览器中登录", _bh_browser_login, true)
 	_text(panel, "推荐：在 xiangwu.cc 网页上登录并确认，不用在游戏里输入密码。用 GitHub 登录 BHworks 的账户只能用这种方式。", 13, MUTED)
 	_label(panel, "或用账号密码登录", 16, MUTED)
@@ -3064,19 +3068,52 @@ func _bh_login_dialog() -> void:
 	var password := _line(panel, "", "密码")
 	password.secret = true
 	password.max_length = 128
+	# Two-step verification: shown once the site asks for it (code "totp_required"). The authenticator's 6-digit code,
+	# or one of the account's recovery codes.
+	var second := _vbox(panel, 6)
+	second.name = "TwoStep"
+	second.visible = false
+	var second_label := _label(second, "两步验证码", 16, MUTED)
+	var second_code := _line(second, "", "身份验证器上的 6 位数字")
+	second_code.name = "TwoStepCode"
+	second_code.max_length = 32
+	var use_recovery := [false]
+	var switch := _button(second, "改用恢复码", func(): pass)
+	switch.pressed.connect(func():
+		use_recovery[0] = not use_recovery[0]
+		second_label.text = "恢复码" if use_recovery[0] else "两步验证码"
+		second_code.placeholder_text = "形如 abcde-fghjk，每个只能用一次" if use_recovery[0] else "身份验证器上的 6 位数字"
+		switch.text = "改用验证码" if use_recovery[0] else "改用恢复码"
+		second_code.text = ""
+		second_code.grab_focus())
 	var busy := [false]
 	var submit := func():
 		if busy[0]: return
+		if second.visible and second_code.text.strip_edges().is_empty():
+			_notify("请输入恢复码。" if use_recovery[0] else "请输入两步验证码。")
+			return
 		busy[0] = true
-		var result: Dictionary = await BHAccount.login(self, username.text, password.text)
+		var entered := second_code.text if second.visible else ""
+		var result: Dictionary = await BHAccount.login(self, username.text, password.text, "" if use_recovery[0] else entered, entered if use_recovery[0] else "")
 		busy[0] = false
 		if not result.ok:
-			_notify(result.error)
+			match str(result.get("code", "")):
+				"totp_required":
+					second.visible = true
+					second_code.grab_focus()
+					_notify("这个账户开启了两步验证，请输入验证码。")
+				"totp_invalid":
+					second_code.text = ""
+					second_code.grab_focus()
+					_notify(result.error)
+				_: _notify(result.error)
 			return
 		_close_modal()
 		_notify("已登录 BHworks：" + str(result.name))
+		_bh_logged_in_at_startup()
 		_render()
 	password.text_submitted.connect(func(_value): submit.call())
+	second_code.text_submitted.connect(func(_value): submit.call())
 	_button(panel, "用密码登录", submit)
 	_button(panel, "没有账户？在 xiangwu.cc 注册  ↗", func(): OS.shell_open(BHAccount.REGISTER_URL))
 	_button(panel, "忘记密码或管理账户  ↗", func(): OS.shell_open(BHAccount.ACCOUNT_URL))
@@ -3121,6 +3158,7 @@ func _bh_browser_login() -> void:
 				bh_device_serial += 1
 				_close_modal()
 				_notify("已登录 BHworks：" + str(reply.name))
+				_bh_logged_in_at_startup()
 				_render()
 				return
 			"pending":
