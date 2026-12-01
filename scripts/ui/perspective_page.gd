@@ -106,13 +106,36 @@ func _input(event: InputEvent) -> void:
 	var local: Vector2 = to_local.affine_inverse() * (event as InputEventMouse).position
 	if not Rect2(Vector2.ZERO, size).has_point(local): return
 	var flat := _apply(_to_flat, local)
-	if not Rect2(Vector2.ZERO, size).has_point(flat): return
+	if not Rect2(Vector2.ZERO, size).has_point(flat):
+		# Inside the page's rectangle but off the drawn page (near the spine the page is shorter): nothing of this
+		# page is drawn here, yet its flat layout still is, so the event must not reach it. Controls behind the
+		# page still get it.
+		if not _flat_control_at((event as InputEventMouse).position): return
+		get_viewport().set_input_as_handled()
+		if event is InputEventMouseMotion:
+			# Ends any hover the pointer had on this page.
+			var away: InputEventMouse = event.duplicate()
+			away.position = Vector2(-100000, -100000); away.global_position = away.position
+			away.set_meta("flat", true)
+			get_viewport().push_input(away, true)
+		return
 	var copy: InputEventMouse = event.duplicate()
 	copy.position = to_local * flat
 	copy.global_position = copy.position
 	copy.set_meta("flat", true)
 	get_viewport().set_input_as_handled()
 	get_viewport().push_input(copy, true)
+
+## Whether a control of this page that takes the mouse lies under the viewport point in the flat layout.
+func _flat_control_at(point: Vector2, node: Node = self) -> bool:
+	for child in node.get_children():
+		if not child is Control or not (child as Control).visible: continue
+		var control := child as Control
+		if control.mouse_filter != Control.MOUSE_FILTER_IGNORE:
+			var inside := control.get_global_transform_with_canvas().affine_inverse() * point
+			if Rect2(Vector2.ZERO, control.size).has_point(inside): return true
+		if _flat_control_at(point, control): return true
+	return false
 
 ## Projective map from the unit square to a quad (Heckbert), as a 3x3 matrix acting on (u, v, 1).
 static func _square_to_quad(p: Array) -> Basis:

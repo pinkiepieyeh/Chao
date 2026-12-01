@@ -46,6 +46,8 @@ var labels: Dictionary = {}
 ## Data source of the progress (one step per finished stage).
 var progress_bar: ProgressBar
 var continue_button: Button
+## A mandatory update is running, so the slow-network way in is not offered.
+var updating := false
 var retry_button: Button
 var note: Label
 var phase := "sync"
@@ -263,6 +265,10 @@ func _to_title() -> void:
 static func login_required() -> bool:
 	return OS.has_feature("template") or OS.get_environment("CHAO_REQUIRE_LOGIN") == "1"
 
+## Released builds must install a newer release on this screen before entering (source runs and tests skip it).
+static func update_required() -> bool:
+	return OS.has_feature("template") or OS.get_environment("CHAO_FORCE_UPDATE") == "1"
+
 func _to_link() -> void:
 	if login_required() and BHAccount.account_name().is_empty():
 		account_requested.emit()
@@ -343,7 +349,8 @@ func _layout() -> void:
 	_area_headline.position = Vector2(text_left, pano.end.y - h * 0.2); _area_headline.reset_size()
 	var below: float = _area_headline.size.y + 4.0 if _area_headline.visible else 0.0
 	_area_text.position = Vector2(text_left, _area_headline.position.y + below); _area_text.size = Vector2(w * 0.94 - text_left, 0)
-	note.position = Vector2(w * 0.2, h * 0.948); note.size = Vector2(w * 0.6, 0)
+	# Same line as the download text, clear of the yellow bar below it.
+	note.position = Vector2(w * 0.2, h * 0.935); note.size = Vector2(w * 0.6, 0)
 	var stages: Control = _sync.get_node("Stages"); stages.reset_size(); stages.position = Vector2(w - stages.size.x - 18, h - stages.size.y - 8)
 	_download_label.position = Vector2(w * 0.04, h * 0.935); _download_percent.size = Vector2(120, 0)
 	_download_percent.position = Vector2(w * 0.96 - 120, h * 0.935)
@@ -367,7 +374,7 @@ func _layout() -> void:
 func _process(delta: float) -> void:
 	_time += delta; _phase_time += delta
 	if phase == "sync":
-		if not _finished and Time.get_ticks_msec() - _started > 8000 and not continue_button.visible:
+		if not _finished and not updating and Time.get_ticks_msec() - _started > 8000 and not continue_button.visible:
 			continue_button.visible = true; note.text = "网络较慢，可以先使用本地数据进入，更新会在后台继续。"; _layout()
 		if int(_time / 7.0) != int((_time - delta) / 7.0):
 			_area = (_area + 1) % _areas.size(); _show_area(); _layout()
@@ -619,6 +626,14 @@ func stage(key: String, text: String, ok: bool) -> void:
 	if not labels[key].has_meta("done"):
 		labels[key].set_meta("done", true); progress_bar.value += 1
 	_layout()
+
+## A newer release is being installed: the way in stays closed and the note says what is happening. The yellow
+## bar follows the download through DownloadTracker like any other.
+func force_update(text: String) -> void:
+	updating = true
+	continue_button.visible = false
+	note.text = text
+	stage("update", "发现新版本 " + str(ClientUpdate.available.get("version", "")), false)
 
 ## Called once all three stages are done: on success the title screen follows; otherwise the player may retry or
 ## continue with the local data, which also leads to the title screen.

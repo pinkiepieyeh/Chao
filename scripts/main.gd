@@ -4046,9 +4046,32 @@ func _startup_updates(serial: int) -> void:
 	ClientUpdate.mark_healthy()
 	await ClientUpdate.check()
 	if serial!=_boot_serial: return
+	if ClientUpdate.newer() and preload("res://scripts/ui/startup_loading.gd").update_required():
+		await _startup_force_update(serial)
+		return
 	# Being offline is not a startup failure; only a manifest with a bad signature is.
 	var ok := not ClientUpdate.signature_failed
 	_startup_stage("update",ClientUpdate.status if not ClientUpdate.status.is_empty() else "更新检查未完成",ok)
+
+## A newer release is mandatory: it downloads on the startup screen (the yellow bar) and the game restarts into
+## it. The "update" stage never completes, so the title screen stays out of reach until then.
+func _startup_force_update(serial: int) -> void:
+	var version:=str(ClientUpdate.available.get("version",""))
+	if not is_instance_valid(startup): return
+	startup.force_update("发现新版本 %s，正在下载更新……"%version)
+	if not ClientUpdate.patch_ready and ClientUpdate.ready_path.is_empty(): await ClientUpdate.download()
+	if serial!=_boot_serial or not is_instance_valid(startup): return
+	if ClientUpdate.patch_ready:
+		var android:=OS.get_name()=="Android"
+		startup.force_update("更新完成，请重新打开游戏" if android else "更新完成，正在重新启动……")
+		await get_tree().create_timer(2.5 if android else 1.2).timeout
+		ClientUpdate.restart()
+	elif not ClientUpdate.ready_path.is_empty():
+		startup.force_update("新版本已下载，正在安装……")
+		await get_tree().create_timer(1.0).timeout
+		ClientUpdate.install()
+	else:
+		startup.force_update(ClientUpdate.status+"\n需要更新到 %s 才能进入，点左上角「重新同步」重试。"%version)
 
 func _startup_stage(key: String, text: String, ok: bool) -> void:
 	_boot_done[key]=true;_boot_ok=_boot_ok and ok
