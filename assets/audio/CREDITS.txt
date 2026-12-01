@@ -10,24 +10,11 @@ https://creativecommons.org/publicdomain/zero/1.0/
   https://kenney.nl/assets/rpg-audio
   Original license notices are kept alongside these files.
 
-## Music — Touhou Project arrangements (0.8.46)
+## Music
 
-Menu: Kawaii Koumakan — TAGeLorix / たつきん
-Battle: Remiliaize — TAGeLorix / たつきん
-Original music: ZUN / 上海アリス幻樂団 (Touhou Project)
-
-Downloaded from the arranger's official folder on 2026-09-27:
-https://tagelorix.wixsite.com/music
-https://drive.google.com/drive/folders/1GusGAzTJZbkZy3N3iUgL09x8TT-Ei-z6
-Terms: https://tagelorix.wixsite.com/music/rules
-
-The arranger permits noncommercial use in free games, including projects other
-than Touhou fan games. Copyright is retained. Do not redistribute standalone
-recordings or claim authorship. These are arrangements, not official recordings.
-
-The full tracks were gain-balanced, given short boundary fades and encoded as
-Ogg Vorbis. The game crossfades on scene changes and softly restarts at the end.
-Conversion: tools/prepare_touhou_audio.py.
+The game bundles no background music of its own since 0.20 (the earlier Touhou arrangements by TAGeLorix
+were removed). Login screen: assets/audio/login.ogg, below. Home-scene songs come from the scene pack
+(assets/home_scenes/catalog.json), downloaded on demand; they play in menus and battles.
 
 ## Sound presets (0.17.0) — all CC0 1.0
 
@@ -49,3 +36,6 @@ loudness-normalised). Sources:
 - qubodup — Rocket launch (rocket). https://opengameart.org/content/rocket-launch
 
 Battle effect sprites (assets/vfx): Kenney Particle Pack, CC0 1.0. https://kenney.nl/assets/particle-pack
+
+Login screen music (assets/audio/login.ogg): 明日方舟登录曲, from 《明日方舟》 (Hypergryph / Monster Siren Records).
+Used with attribution in a non-commercial fan work; not CC0. Home-scene songs are downloaded separately (scene pack).

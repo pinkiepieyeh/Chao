@@ -58,7 +58,7 @@ func run()->void:
 	manager.custom_music_notice.connect(func(text):notices.append(text))
 	check(manager.custom_music_dir()=="" and not manager.custom_music_wanted("menu"),"Custom music is off by default")
 	manager.set_scene("menu")
-	check(active(manager).stream==manager.tracks.menu,"Built-in menu music without a folder")
+	check(active(manager).stream==manager.home_music(),"Built-in menu music without a folder")
 
 	manager.set_custom_music_dir(music)
 	check(manager.custom_playlist.size()==3,"Playlist loaded from folder")
@@ -89,41 +89,41 @@ func run()->void:
 	check(manager._music_slot==slot and manager.custom_active,"Custom song continues from menu into battle")
 
 	# Field-card music keeps priority over the custom list.
-	manager.field_music="field-test";manager._crossfade(manager.tracks.battle)
+	var field_stream:=Audio.load_custom_stream(music.path_join("a.wav"));manager.field_music="field-test";manager._crossfade(field_stream)
 	check(not manager.custom_active,"Field music marks the slot as non-custom")
 	slot=manager._music_slot
 	manager.set_custom_music_scope("battle")
-	check(manager._music_slot==slot and active(manager).stream==manager.tracks.battle,"Changing scope keeps field music playing")
+	check(manager._music_slot==slot and active(manager).stream==field_stream,"Changing scope keeps field music playing")
 	active(manager).stop();manager._process(.1)
-	check(manager._music_slot==slot and active(manager).stream==manager.tracks.battle,"Field music repeats instead of advancing the playlist")
+	check(manager._music_slot==slot and active(manager).stream==field_stream,"Field music repeats instead of advancing the playlist")
 	manager.field_music=""
 
 	manager.set_custom_music_scope("menu")
-	check(not manager.custom_active and active(manager).stream==manager.tracks.battle,"Menu-only scope uses built-in battle music")
+	check(not manager.custom_active and active(manager).stream==manager.home_music(),"Menu-only scope: battles use the built-in home music")
 	manager.set_custom_music_scope("battle")
 	check(manager.custom_active,"Battle-only scope uses custom list in battle")
 	manager.set_scene("menu")
-	check(not manager.custom_active and active(manager).stream==manager.tracks.menu,"Battle-only scope leaves menu built-in")
+	check(not manager.custom_active and active(manager).stream==manager.home_music(),"Battle-only scope leaves menu built-in")
 	manager.set_custom_music_scope("both")
 	check(manager.custom_active,"Both scope uses custom list in menu")
 
 	notices.clear()
 	manager.set_custom_music_dir(empty)
 	check(manager.custom_playlist.is_empty(),"Empty folder gives empty playlist")
-	check(not manager.custom_active and active(manager).stream==manager.tracks.menu,"Empty folder falls back to built-in music")
-	check(notices.size()==1 and notices[0].contains("内置音乐"),"Fallback shows a notice: %s"%[notices])
+	check(not manager.custom_active and active(manager).stream==manager.home_music(),"Empty folder falls back to built-in music")
+	check(notices.size()==1 and notices[0].contains("主界面音乐"),"Fallback shows a notice: %s"%[notices])
 	check(manager.custom_music_status().contains("没有可播放"),"Status explains empty folder")
 	manager.set_scene("battle")
-	check(active(manager).stream==manager.tracks.battle and notices.size()==1,"Fallback persists without repeating the notice")
+	check(active(manager).stream==manager.home_music() and notices.size()==1,"Fallback persists without repeating the notice")
 
 	notices.clear()
 	manager.set_custom_music_dir(base.path_join("missing"))
-	check(active(manager).stream==manager.tracks.battle and notices.size()==1 and notices[0].contains("找不到"),"Missing folder falls back with a notice")
+	check(active(manager).stream==manager.home_music() and notices.size()==1 and notices[0].contains("找不到"),"Missing folder falls back with a notice")
 
 	manager.set_custom_music_dir(music)
 	check(manager.custom_active,"Valid folder recovers after fallback")
 	manager.set_custom_music_dir("")
-	check(not manager.custom_active and active(manager).stream==manager.tracks.battle,"Clearing restores built-in music")
+	check(not manager.custom_active and active(manager).stream==manager.home_music(),"Clearing restores built-in music")
 
 	manager.set_process(false)
 	for player in manager.music_players+manager.voices:player.stop();player.stream=null

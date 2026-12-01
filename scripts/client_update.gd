@@ -6,8 +6,8 @@ extends Node
 ##
 ## This script is the bootstrap: it runs before any patch is loaded and can never be patched itself. It therefore
 ## refers to no other project script by class name; the helpers it uses are loaded by path once the patch is in place.
-const BASE_BUILD := 1900
-const BASE_VERSION := "0.19.0"
+const BASE_BUILD := 2000
+const BASE_VERSION := "0.20.0"
 const MANIFEST := "release/client.json"
 const RELEASES := "https://github.com/xiangwu738-design/Chao/releases"
 const DOWNLOAD_PREFIX := RELEASES + "/download/"
@@ -68,6 +68,8 @@ static func platform() -> String:
 ## A start that never reached mark_healthy() leaves boot_pending behind; the next start drops that patch.
 func _restore_patch() -> void:
 	var active := DIRECTORY + "active.json"
+	# Runs from source share user:// with the installed game: they must leave its patch alone.
+	if platform().is_empty(): return
 	if not FileAccess.file_exists(active): return
 	var verified := verify(JSON.parse_string(FileAccess.get_file_as_string(active)))
 	var patch := _patch_entry(verified)

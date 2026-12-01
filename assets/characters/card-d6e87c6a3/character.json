@@ -1,0 +1,29 @@
+{
+ "name": "Ttt密探",
+ "title_en": "Ttt密探",
+ "credits": "Ttt密探\n原画：pinkiepieyeh（卡牌「Ttt密探」的卡图）\n立绘抠图：巢战制作组",
+ "portrait": "portrait.webp",
+ "portrait_framing": {
+  "home": {
+   "zoom": 0.95,
+   "focus": [
+    0.5,
+    0.46
+   ]
+  },
+  "hq": {
+   "zoom": 1.7,
+   "focus": [
+    0.5,
+    0.24
+   ]
+  },
+  "stage": {
+   "zoom": 1,
+   "focus": [
+    0.5,
+    0.45
+   ]
+  }
+ }
+}

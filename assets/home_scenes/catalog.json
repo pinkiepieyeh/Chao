@@ -1,0 +1,519 @@
+{
+	"version": 1,
+	"source": "场景图与音乐来自《明日方舟》（上海鹰角网络科技有限公司），仅用于非盈利同人创作。",
+	"default": "ark-shiye",
+	"scenes": [
+		{
+			"id": "ark-shiye",
+			"name": "视野",
+			"description": "这里是罗德岛顶层甲板人员通道，你每日上班途中无比熟悉的景色。",
+			"image": {
+				"id": "1a11135c9f858c80b47eb85c82dd093a46636a5afeb2d14170f06678a73015a5",
+				"size": 150056
+			},
+			"thumb": {
+				"id": "cf7d5bd768c0330347acbd14d35db22cd8003eee173b877027f0cfe81d7494dc",
+				"size": 11260
+			},
+			"bgm": {
+				"title": "生命流",
+				"artists": [
+					"塞壬唱片-MSR",
+					"BaoUner"
+				],
+				"album": "明日方舟OST1"
+			},
+			"music": {
+				"id": "0e00ded3cacb63a4325bad151ffdd7c99ca21905cc6d5167500feda2707954eb",
+				"size": 2990182
+			}
+		},
+		{
+			"id": "ark-yemu",
+			"name": "夜幕",
+			"description": "你漫步在顶层甲板上，双月高挂天空，泰拉大地普通的一天就这样结束了。",
+			"image": {
+				"id": "3fa0c21d907f4c9128a47abb50f48e1e6c150aa90d4c7f7d048e309ee6fb33ba",
+				"size": 129478
+			},
+			"thumb": {
+				"id": "1ecb2d9f575974a4c035f790751b4d80366b6c0ed0e9a73f755a2ec088a01b97",
+				"size": 8122
+			},
+			"bgm": {
+				"title": "如我所见"
+			}
+		},
+		{
+			"id": "ark-yinyun",
+			"name": "阴云",
+			"description": "恶意浮现，暗流涌动，阴云之下的一切故事都很难有好的结局。",
+			"image": {
+				"id": "b2090b0ca2c7de72f9e1ae34f0f3313e1f952923be7cedde98f7c025add1246b",
+				"size": 168610
+			},
+			"thumb": {
+				"id": "fb4ce75664f0af57b2de04a899f8b92631785e3d66ad5fb2895f9a8e3dc22b65",
+				"size": 8510
+			},
+			"bgm": {
+				"title": "Ghost Hunter"
+			}
+		},
+		{
+			"id": "ark-jiari",
+			"name": "假日",
+			"description": "抛弃一切忧虑，享受短暂的休憩，对很多人来说这都是一种奢望。",
+			"image": {
+				"id": "f550aff6219902e24dd6579d2a73ac5537a79f421f3e43cbe5f73fffc96b8753",
+				"size": 166060
+			},
+			"thumb": {
+				"id": "0beea6fb7cb753aea854cf4dfef1e176dfd41e4b6a7c0e63c9152263895b162b",
+				"size": 11814
+			},
+			"bgm": {
+				"title": "Ready?",
+				"artists": [
+					"D.D.D.",
+					"塞壬唱片-MSR"
+				],
+				"album": "火蓝之心原声带"
+			},
+			"music": {
+				"id": "c4ac5236db93cf3a87747b3c1f2ec03992d350cb488007e28e0a7cebed55970d",
+				"size": 2309053
+			}
+		},
+		{
+			"id": "ark-shangye",
+			"name": "商业",
+			"description": "欢迎来到重商之城，挣扎在财富与贪婪中，寻找立足之地。",
+			"image": {
+				"id": "dd637bc3cc160e06e9a05c0606aeef29f516165cceba542bf26d0fd641d2f48b",
+				"size": 211576
+			},
+			"thumb": {
+				"id": "ec47b6c81dfb79ccb8e3557dd518eef3b16e7981da4d2f07b430018ce66cc3b4",
+				"size": 14108
+			},
+			"bgm": {
+				"title": "City"
+			}
+		},
+		{
+			"id": "ark-yandong",
+			"name": "严冬",
+			"description": "炉火，寒霜，风雪，人们乞求春日早至。",
+			"image": {
+				"id": "a431affe67ceb37f5f621d7102d5f25c642c91b7a90b3c6126c8ed131e5439f0",
+				"size": 128118
+			},
+			"thumb": {
+				"id": "4b107aa56257c7bc014d431c7c16bcfcee8499369eac1915d1204587660f57b5",
+				"size": 7456
+			},
+			"bgm": {
+				"title": "Loneliness"
+			}
+		},
+		{
+			"id": "ark-shanyue",
+			"name": "山岳",
+			"description": "云峦烟树，无名古亭，传说有灵来居。这是泰拉大地上少见的景色。",
+			"image": {
+				"id": "3c5ddc9617e6ea4889b3f3916105fc7417e9682b48b36f54707fd9f8365f2f10",
+				"size": 121102
+			},
+			"thumb": {
+				"id": "ec59ea9db83aa16ca5ac7d3e9200f0fec6302dd3b0b5f8fb4b7b19f3f97ce4bb",
+				"size": 8396
+			},
+			"bgm": {
+				"title": "敬属春山",
+				"artists": [
+					"塞壬唱片-MSR",
+					"Sterling Maffe"
+				],
+				"album": "将进酒OST"
+			},
+			"music": {
+				"id": "847c81246a7d0634b878c6b96f0edd4435956548798b3fa66e5096e136fef482",
+				"size": 2794866
+			}
+		},
+		{
+			"id": "ark-mihai",
+			"name": "秘海",
+			"description": "步履未及大地边界的人们，不知有海，更不知海洋的浩瀚。",
+			"image": {
+				"id": "3786fcabdc547f68b622ef2711ac2a54163e85470d6013f1c8b2f04e41931eea",
+				"size": 118038
+			},
+			"thumb": {
+				"id": "81a69e52732cf7384f5ee1b32ed4aaa7cf1961c11fa7f174d909daa54fc2f4ed",
+				"size": 7058
+			},
+			"bgm": {
+				"title": "暗潮",
+				"artists": [
+					"塞壬唱片-MSR",
+					"BaoUner"
+				],
+				"album": "覆潮之下OST"
+			},
+			"music": {
+				"id": "35f207e4aa58f618cb560c5801a6ed4a942751693b64bec005b2ee6c2dfaae99",
+				"size": 1849693
+			}
+		},
+		{
+			"id": "ark-qingdian",
+			"name": "庆典",
+			"description": "绚烂的烟花在天际绽开，人们同时驻足，分享这一刻的喜悦。",
+			"image": {
+				"id": "6fab397247abefd7cf2ab029a7abe28b4fb72ca469cd5172d4a556e10640f73a",
+				"size": 84132
+			},
+			"thumb": {
+				"id": "8aa791f8c97e7ad759878be1aaa4ea8a54e3707e132115b775f29e6391cb5c90",
+				"size": 6478
+			},
+			"bgm": {
+				"title": "大柏墟",
+				"artists": [
+					"塞壬唱片-MSR",
+					"BaoUner"
+				],
+				"album": "明日方舟OST1"
+			},
+			"music": {
+				"id": "822bebbf6ded174fecdc5517974b10ef339c9d4789b2e1f5fae3973423b21084",
+				"size": 2187370
+			}
+		},
+		{
+			"id": "ark-canyuan",
+			"name": "残垣",
+			"description": "空荡的舞台上，你依然听到了声音。是自然的交响，还是故者的残歌？",
+			"image": {
+				"id": "0790b8ef8740b365891f40240363eacf502f392111c8131363ca6a8e5fa5735d",
+				"size": 177966
+			},
+			"thumb": {
+				"id": "885e6d564163501382b3f16a50e61a06cc859b6fe696e66bae7a5db15cb8a42f",
+				"size": 6160
+			},
+			"bgm": {
+				"title": "征兆",
+				"artists": [
+					"塞壬唱片-MSR",
+					"Adam Gubman"
+				],
+				"album": "傀影与猩红孤钻OST"
+			},
+			"music": {
+				"id": "dada8bc9947f4d38a581839be25a032b6e6cf4a1481a19e6264d5432197572bc",
+				"size": 2244788
+			}
+		},
+		{
+			"id": "ark-biduan",
+			"name": "彼端",
+			"description": "风息与水流的尽头晨昏齐悬天际，此处在观测，此处在等待。",
+			"image": {
+				"id": "bce583da0f1e13beb7be17293802f7e290d9c15cd90572d2998465b9127fc27e",
+				"size": 265252
+			},
+			"thumb": {
+				"id": "8c94c846d9033be8c75299473c53ee77d06d46815e2a29aeab528ed19b4e99eb",
+				"size": 10618
+			},
+			"bgm": {
+				"title": "海愿",
+				"artists": [
+					"塞壬唱片-MSR",
+					"Eagle Wei"
+				],
+				"album": "水月与深蓝之树OST"
+			},
+			"music": {
+				"id": "cf7045308d9a9942c95b075a72fec000a3599a908a02f676be4f4018eb6f866c",
+				"size": 2234820
+			}
+		},
+		{
+			"id": "ark-chengkong",
+			"name": "澄空",
+			"description": "苦难不曾沾染这片天空，这里是不被战火波及之地，是千年和平的圣城。",
+			"image": {
+				"id": "affa681dff73d2aeefc1f0bfe84b3405bf2d57edd0d5ecce39b9d111faa153e7",
+				"size": 253356
+			},
+			"thumb": {
+				"id": "204d3704d9142810e8f723311938e89916eabcdfe71bd0b44b8ce1fef4d1296a",
+				"size": 12216
+			},
+			"bgm": {
+				"title": "圣城日常",
+				"artists": [
+					"塞壬唱片-MSR",
+					"Erik Castro"
+				],
+				"album": "吾导先路OST"
+			},
+			"music": {
+				"id": "e22d7e2cfab675f85e5885a0f7f5285ed681803f1c49ced3ffa65b3508a05eba",
+				"size": 2630974
+			}
+		},
+		{
+			"id": "ark-linye",
+			"name": "林野",
+			"description": "闭上眼吧，聆听植物们的声音。精灵说，那是它们在欢迎你。",
+			"image": {
+				"id": "03f888782e6f193c04e13ebc9e4c51196cb7052dd582f0b97223a63b1657f583",
+				"size": 154378
+			},
+			"thumb": {
+				"id": "d2989dc2c809dfb5f23be70e3b0ce49f78217dd0372b290e2dc96a14c91c4e86",
+				"size": 10606
+			},
+			"bgm": {
+				"title": "旅程",
+				"artists": [
+					"塞壬唱片-MSR",
+					"Gareth Coker"
+				],
+				"album": "绿野幻梦OST"
+			},
+			"music": {
+				"id": "d07ec68d84678524dae3b9cfe66d3f123335be5bdfd21a05b4e7da0a10b374cc",
+				"size": 2206995
+			}
+		},
+		{
+			"id": "ark-zuji",
+			"name": "足迹",
+			"description": "只是茫然时空之中的一处足迹。过去于斯折叠，未来自此展开。",
+			"image": {
+				"id": "b97ccc28b50e026a7685c85df0ed85caae1cb1e413ffe6a4a75dd7bb980a6307",
+				"size": 205062
+			},
+			"thumb": {
+				"id": "d274cc0b6e2df1616b12c915c02da970e1d6994f82d4d483c90a04aad538e2e0",
+				"size": 17384
+			},
+			"bgm": {
+				"title": "走过漫漫时空",
+				"artists": [
+					"塞壬唱片-MSR",
+					"Robert Wolf"
+				],
+				"album": "遗尘漫步OST"
+			},
+			"music": {
+				"id": "aabb234740bbca2e88a01d0a912436c65797c0e9efdf5b454db371ca7b7c3b97",
+				"size": 2015243
+			}
+		},
+		{
+			"id": "ark-shifa",
+			"name": "始发",
+			"description": "亘古冰原的尽头，先驱者的起点，窥视未来的眼睛。",
+			"image": {
+				"id": "645f4181d95c0a1d33edf9f13279fee42c349ae5872ae397ac5af1d103db61c9",
+				"size": 116856
+			},
+			"thumb": {
+				"id": "c2bc8ca6cbf36afa06fb5183feafedbfd38f9fd6fa5e4b849b0e269c314eeee4",
+				"size": 5636
+			},
+			"bgm": {
+				"title": "主宰",
+				"artists": [
+					"塞壬唱片-MSR",
+					"Matthew Carl Earl"
+				],
+				"album": "探索者的银凇止境OST"
+			},
+			"music": {
+				"id": "5efbfa7d52185b1b2b63311ef81ed124525d540593540a92b46d662af8c5a2b0",
+				"size": 2880789
+			}
+		},
+		{
+			"id": "ark-xianyang",
+			"name": "显扬",
+			"description": "人们一般抱着两类追求到访这种地方，一类是财富，另一类则是名望的显扬。",
+			"image": {
+				"id": "bca3f2e2bb7a1710062e2846f0f4fd2538253a9e70292d2577df317f7073c0fb",
+				"size": 175228
+			},
+			"thumb": {
+				"id": "a0907017cd8269e28a049c2a05d273cb6490c1390cabc85496767d8cba75c406",
+				"size": 11086
+			},
+			"bgm": {
+				"title": "Translucent",
+				"artists": [
+					"塞壬唱片-MSR",
+					"Erik Castro"
+				],
+				"album": "水晶箭行动OST"
+			},
+			"music": {
+				"id": "c6be30dff0eb54eff8aa33376bef17ffdb7e651d9e228e72e230c3f67fd3a561",
+				"size": 1993917
+			}
+		},
+		{
+			"id": "ark-huapu",
+			"name": "花圃",
+			"description": "一片花圃，一种希望。我们航行已久，我们依然相信着鲜花终会开满大地。",
+			"image": {
+				"id": "8c236029eed09e77607b2c970aa9c95bef043e84bf8fdfac50d2fad70defdd00",
+				"size": 220824
+			},
+			"thumb": {
+				"id": "0fc90b46c8e3652584e8ff93b1be34dd29a9ce555ce7cc393f6bbde9c2a88e77",
+				"size": 11906
+			},
+			"bgm": {
+				"title": "微茫",
+				"artists": [
+					"塞壬唱片-MSR",
+					"大五度Major_Fifth"
+				],
+				"album": "去咧嘴谷OST"
+			},
+			"music": {
+				"id": "7cda034d8358c66cbeb72c6d77580cac60ecbdda301138525f487d5164f1b16d",
+				"size": 1921601
+			}
+		},
+		{
+			"id": "ark-tiandu",
+			"name": "甜度",
+			"description": "这里的空气甜度无疑超标了。但生活已经很苦了，染上些甜美可爱的气息又有何不可呢？",
+			"image": {
+				"id": "f00939c16e16f4a41ac451dd7aa55e78b2824624178559efd0a0caf3a9f2995e",
+				"size": 116826
+			},
+			"thumb": {
+				"id": "86e66af99c9c1b32bc843710e3526cefcf2c68f1e979140fb8ce0146ce7b09a1",
+				"size": 11266
+			},
+			"bgm": {
+				"title": "Our Life"
+			}
+		},
+		{
+			"id": "ark-kuangmo",
+			"name": "旷漠",
+			"description": "千万年的痕迹，在这里都化为虚无。",
+			"image": {
+				"id": "d17672f5fd5936a40a49c1fc41ba871e65d27af31df27b592d577cb6d78fc392",
+				"size": 98372
+			},
+			"thumb": {
+				"id": "0a0bd48e947a9a8e1f88c906fde51cbdf5852e6cd84b39c0dcd7a51034a8b9be",
+				"size": 6020
+			},
+			"bgm": {
+				"title": "细沙",
+				"artists": [
+					"塞壬唱片-MSR",
+					"Gareth Coker"
+				],
+				"album": "沙中之火OST"
+			},
+			"music": {
+				"id": "e29d2a364ac8ae47579f94b4d22401a96fee695f6d90159cb3dd0ea5d04d97b4",
+				"size": 2363335
+			}
+		},
+		{
+			"id": "ark-dicheng",
+			"name": "地城",
+			"description": "地城层叠交错，地城杂乱无章。似乎往哪走都是出路，又似乎往哪走都会晕头转向。向上？还是向下？",
+			"image": {
+				"id": "6ffb3fa989456ae105ad6bfd400066b605f15b91022f18d94a3b5a69017f6f30",
+				"size": 378762
+			},
+			"thumb": {
+				"id": "6a8325ee43020ec8d1161ae9bfb87a9895884b9142ab135e119c2a8fbb56b215",
+				"size": 16810
+			},
+			"bgm": {
+				"title": "雀跃的炉火",
+				"artists": [
+					"塞壬唱片-MSR",
+					"柳川和樹"
+				],
+				"album": "泰拉饭OST"
+			},
+			"music": {
+				"id": "a8c80d8d4bba4374870f4f8f275b456e4831867c18d1d5dc6abb0135b0948140",
+				"size": 2524237
+			}
+		},
+		{
+			"id": "ark-qingrang",
+			"name": "青穰",
+			"description": "稻禾青青黍麦黄，锦绣长风抚青穰。",
+			"image": {
+				"id": "7950a37dc5b76cff47ba89d554ca73aa22acf2e787d32bd1a37d49b6fbd70976",
+				"size": 110278
+			},
+			"thumb": {
+				"id": "2f7ae5bb64a3c188bc51c269337c6d57174db57f41ad413bdcca51a0e70e1b81",
+				"size": 8442
+			},
+			"bgm": {
+				"title": "赴大荒",
+				"artists": [
+					"塞壬唱片-MSR",
+					"Kirara Magic"
+				],
+				"album": "怀黍离OST"
+			},
+			"music": {
+				"id": "6093c753ab13c9482b5d6774adfb94a9236e3b60e0f2399fa516df920ef17c0b",
+				"size": 3482327
+			}
+		},
+		{
+			"id": "ark-yisu",
+			"name": "意塑",
+			"description": "属于直觉、愿望、本能与臆想的无尽求索。",
+			"image": {
+				"id": "aeaa1f569bde7788397a80f32c5981f1ba0340245902c3c95c1f5cdf9d1ce309",
+				"size": 108312
+			},
+			"thumb": {
+				"id": "9fa547302f7c64319e541a7ff2c19c6ecdaaef9d26e78cb5250f268b97380c88",
+				"size": 8108
+			},
+			"bgm": {
+				"title": "Resolutely Burns the Fire of Lives"
+			}
+		},
+		{
+			"id": "ark-quanwan",
+			"name": "泉湾",
+			"description": "水汽氤氲，在发梢凝成细小的水珠。跟着音乐的节拍甩甩头，给自己下一场欢快的雨。",
+			"image": {
+				"id": "a5731e95841ade43ec72ccc2c3313e32c45d553497d203de36deb77c7aa46392",
+				"size": 172842
+			},
+			"thumb": {
+				"id": "b55234f470cfd48edf701cdd1638fd99c1624e69e656d85b63a26bf6383af1a0",
+				"size": 15016
+			},
+			"bgm": {
+				"title": "Misty Memory"
+			}
+		}
+	]
+}

@@ -1,5 +1,5 @@
 """Prepare the selected CC0 audio assets. See assets/audio/CREDITS.txt for sources.
-Input: .runtime/audio-source/{interface,casino,impact,rpg}.zip, menu.ogg, battle.flac.
+Input: .runtime/audio-source/{interface,casino,impact,rpg}.zip.
 No runtime dependency: exports contain only the resulting Ogg Vorbis files.
 """
 from pathlib import Path
@@ -24,7 +24,7 @@ for name,(pack,original) in selections.items():
   # Consistent peak headroom, no amplification of near-silent assets.
   data *= min(1.5, 0.60/max(0.01,float(np.max(np.abs(data)))))
   sf.write(target/(name+'.ogg'),data,rate,format='OGG',subtype='VORBIS')
-for name,filename in []:  # Music replaced in 0.8.46; use prepare_touhou_audio.py.
+for name,filename in []:  # No built-in background music since 0.20: login theme and scene pack only.
  data,rate=sf.read(source/filename,always_2d=True)
  data *= min(1.0,0.72/max(0.01,float(np.max(np.abs(data)))))
  with sf.SoundFile(target/(name+'.ogg'),'w',samplerate=rate,channels=data.shape[1],format='OGG',subtype='VORBIS') as output:

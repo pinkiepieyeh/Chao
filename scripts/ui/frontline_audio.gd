@@ -36,6 +36,12 @@ var custom_active := false
 var custom_notice := ""
 var _custom_scanned := false
 var _custom_scanned_dir := ""
+## Song of the home scene chosen from the scene pack (HomeScenePack); plays in menus and battles and loops.
+var menu_music: AudioStream
+## Where the home scene's song was when a battle took over, so it carries on afterwards instead of starting again.
+var _menu_resume := 0.0
+## While the start-up screen shows, its login theme plays; scene changes are remembered and take over in end_login().
+var login := false
 
 static func _all_defaults() -> Dictionary:
 	var result: Dictionary = DEFAULTS.duplicate()
@@ -61,7 +67,13 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	load_preferences()
 	for key in SOUNDS: sounds[key] = load("res://assets/audio/"+key+".ogg")
-	for key in ["menu","battle"]: tracks[key] = load("res://assets/audio/"+key+".ogg")
+	# No other built-in music since 0.20: the login theme (《明日方舟》登录曲) plays on the start-up screen and wherever
+	# the home scene has no song of its own; scene songs come from the scene pack.
+	var theme: AudioStream = load("res://assets/audio/login.ogg")
+	if theme != null:
+		theme = theme.duplicate()
+		theme.set("loop", true)
+		tracks.login = theme
 	for i in 2:
 		var player := AudioStreamPlayer.new()
 		player.volume_db = -80
@@ -171,10 +183,10 @@ func _ensure_custom_scanned() -> void:
 	if not _custom_scanned or _custom_scanned_dir != custom_music_dir(): rescan_custom_music()
 
 func custom_music_status() -> String:
-	if custom_music_dir().is_empty(): return "未设置，使用内置音乐。"
-	if not DirAccess.dir_exists_absolute(custom_music_dir()): return "找不到这个文件夹，使用内置音乐。"
+	if custom_music_dir().is_empty(): return "未设置，使用主界面音乐。"
+	if not DirAccess.dir_exists_absolute(custom_music_dir()): return "找不到这个文件夹，使用主界面音乐。"
 	_ensure_custom_scanned()
-	if custom_playlist.size() <= custom_failed.size(): return "文件夹里没有可播放的 mp3 / ogg / wav，使用内置音乐。"
+	if custom_playlist.size() <= custom_failed.size(): return "文件夹里没有可播放的 mp3 / ogg / wav，使用主界面音乐。"
 	var skipped := "（%d 首无法读取，已跳过）" % custom_failed.size() if custom_failed.size() > 0 else ""
 	var capped := "（最多读取 %d 首）" % CUSTOM_SCAN_LIMIT if custom_playlist.size() >= CUSTOM_SCAN_LIMIT else ""
 	return "已找到 %d 首%s%s，随机播放。" % [custom_playlist.size(),skipped,capped]
@@ -201,7 +213,7 @@ func next_custom_stream() -> AudioStream:
 	return null
 
 func _custom_fallback(reason: String) -> void:
-	var text := reason+"，已改用内置音乐。"
+	var text := reason+"，已改用主界面音乐。"
 	if text == custom_notice: return
 	custom_notice = text
 	custom_music_notice.emit(text)
@@ -218,12 +230,47 @@ func _play_custom() -> bool:
 	_crossfade(stream,true)
 	return true
 
-## Plays what the current scene should hear: the custom list when chosen, else the built-in track.
+## Plays what the current scene should hear: the custom list when chosen, else the home-screen music.
+## Battles use the home-screen music too (the player's choice, 2026-12-01): the home scene's song, or the login theme
+## when the scene has none. Field cards with their own music still take over while the field is in play.
+## A song that is already playing just carries on.
 func _play_scene_music() -> void:
 	if custom_music_wanted() and _play_custom(): return
-	if tracks.has(scene): _crossfade(tracks[scene])
+	var stream: AudioStream = home_music() if scene in ["menu","battle"] else tracks.get(scene)
+	if stream == null: return
+	var player := music_players[_music_slot]
+	if not custom_active and player.stream == stream and float(targets[_music_slot]) > 0.0: return
+	_crossfade(stream)
+
+## What menus and battles play when no custom list or field music applies: the home scene's song, else the login theme.
+func home_music() -> AudioStream:
+	return menu_music if menu_music != null else tracks.get("login")
+
+## The home scene's song (null: the login theme). Switches at once in menus unless custom music plays there.
+func set_menu_music(stream: AudioStream) -> void:
+	if stream == menu_music: return
+	menu_music = stream
+	_menu_resume = 0.0
+	if not login and scene in ["menu","battle"] and field_music.is_empty() and not (custom_active and custom_music_wanted(scene)): _play_scene_music()
+
+## The stream the louder music player is on right now.
+func current_music() -> AudioStream:
+	return music_players[_music_slot].stream if not music_players.is_empty() else null
+
+## Start-up screen: plays the login theme until end_login().
+func begin_login() -> void:
+	login = true
+	if tracks.has("login") and current_music() != tracks.login: _crossfade(tracks.login)
+
+## Leaving the start-up screen: the login theme fades out into the music of the current scene.
+func end_login() -> void:
+	if not login: return
+	login = false
+	if scene.is_empty(): scene = "menu"
+	_play_scene_music()
 
 func _refresh_scene_music() -> void:
+	if login: return
 	# Field-card music keeps priority during battles; it is replaced when the field ends.
 	if scene.is_empty() or (scene == "battle" and not field_music.is_empty()): return
 	_play_scene_music()
@@ -250,14 +297,17 @@ func silent() -> bool:
 
 func set_scene(next: String) -> void:
 	if next != "battle": field_music=""; music_revision+=1
-	if next == scene or not tracks.has(next): return
+	if next == scene or not next in ["menu","battle"]: return
 	scene = next
+	if login: return
 	# Keep the current custom song going when both scenes use the custom list.
 	if custom_active and custom_music_wanted(next): return
 	_play_scene_music()
 
 func _crossfade(stream: AudioStream, custom := false) -> void:
 	custom_active = custom
+	var leaving := music_players[_music_slot]
+	if menu_music != null and leaving.stream == menu_music and stream != menu_music: _menu_resume = leaving.get_playback_position()
 	_music_slot = 1-_music_slot
 	var player := music_players[_music_slot]
 	player.stop()
@@ -266,7 +316,8 @@ func _crossfade(stream: AudioStream, custom := false) -> void:
 	gains[_music_slot] = 0.0
 	targets = [0.0,0.0]
 	targets[_music_slot] = 1.0
-	if enabled: player.play()
+	var start := _menu_resume if stream == menu_music and _menu_resume < stream.get_length() - 2.0 else 0.0
+	if enabled: player.play(start)
 	_apply_volumes()
 
 func sound(key: String) -> bool:
@@ -313,11 +364,11 @@ func _process(delta: float) -> void:
 			if not player.playing:
 				if custom_active and i == _music_slot:
 					# Custom playlists advance to the next song instead of repeating.
-					if not _play_custom() and tracks.has(scene): _crossfade(tracks[scene])
+					if not _play_custom() and home_music() != null: _crossfade(home_music())
 					break
 				gains[i] = 0.0
 				player.play()
-			elif player.get_playback_position() > player.stream.get_length()-1.4:
+			elif not bool(player.stream.get("loop")) and player.get_playback_position() > player.stream.get_length()-1.4:
 				gains[i] = minf(float(gains[i]),maxf(0.0,(player.stream.get_length()-player.get_playback_position())/1.4))
 	_apply_volumes()
 

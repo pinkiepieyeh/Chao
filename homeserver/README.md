@@ -78,3 +78,28 @@ curl https://chao.xiangwu.cc/relay/health
 对局开始和结束由房主的游戏报告（`start`、`end`），没有防作弊，只作展示。排行榜只统计两个不同的已登录账号之间打完的对局；房间关闭时没有结果的对局记为 `abandoned`。统计保存在 `/var/lib/chao-relay/stats.json`，重启不丢失。
 
 测试：`node --test homeserver/relay.test.mjs`；带账户的完整对局：`GODOT=<Godot 控制台程序> node tests/run_relay_accounts.mjs`。完整对局：先 `node homeserver/relay.mjs --port 24691`，再按 `tests/test_network.gd` 开头的说明，用 `--relay` 参数运行两个 Godot 进程。
+
+## 主界面场景包（`/scenes/…`）
+
+主界面可选的场景图和 BGM 不进 git 仓库、不进安装包，玩家选中某个场景时才下载，缓存在本机档案目录的 `home-scenes/` 里。仓库里只有清单 `assets/home_scenes/catalog.json`（场景名、简介、曲目署名、每个文件的 SHA-256 和大小），游戏下载后逐个核对哈希，所以托管的地方不需要被信任。
+
+生成（需要 ffmpeg）：
+
+```bash
+node tools/build_scene_pack.mjs "C:/Users/ASUS/Desktop/song"   # 输出到 build/scene-pack，并重写 catalog.json
+```
+
+图片转为 WebP（原尺寸 + 384×216 预览），曲子转为 Ogg Vorbis 并去掉封面；154 MB 原素材压到约 41 MB，每个场景 2–3.5 MB。文件名是 `<sha256>.webp` / `<sha256>.ogg`。
+
+上传（两处，游戏按顺序尝试）：
+
+1. homeserver：把 `build/scene-pack/` 里的文件复制到 `/srv/chao/scenes/`（`chao.Caddyfile` 里已有 `/scenes/*` 站点块，部署后重新加载 Caddy）：
+   ```bash
+   rsync -av build/scene-pack/ <服务器>:/srv/chao/scenes/
+   ```
+2. GitHub Releases 备用：建一个只放素材的发布 `scene-pack-1`（不是客户端版本，不进更新清单）：
+   ```bash
+   gh release create scene-pack-1 build/scene-pack/* --title "主界面场景包" --notes "场景图与音乐来自《明日方舟》（鹰角网络），仅用于非盈利同人创作。"
+   ```
+
+换素材后重新运行生成脚本：新文件有新的哈希，旧文件可以留着（老版本游戏还在用）。本机测试不用上传：`node tools/serve_scene_pack.mjs --rate 400`，再用 `CHAO_SCENE_PACK_URL=http://127.0.0.1:8765/` 启动游戏；测试：`tests/test_home_scene_pack.gd`（文件开头写了运行方法）。

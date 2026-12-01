@@ -88,6 +88,12 @@ var library_versions: Dictionary = {}
 var library_grid: GridContainer
 ## Library cards stretch so each row fills the shelf; recomputed when the shelf is resized.
 var library_card_width := 202.0
+## Desktop deck building: the shelf is two rows that scroll sideways, and a detail panel on the left shows the card under
+## the pointer (or the last one clicked). Phones keep the vertical grid.
+var library_detail: VBoxContainer
+## Desktop: the deck's name, count, sins, faction, HQ and actions in one bar above the shelf (the side panel is hidden).
+var library_deck_bar: HBoxContainer
+var library_focus := ""
 var library_scroll: ScrollContainer
 var deck_scroll: ScrollContainer
 var library_deck_list: VBoxContainer
@@ -122,6 +128,8 @@ var page_chrome: HBoxContainer
 var page_caption: Label
 var account_button: Button
 var settings_tab := "display"
+## Mode shown on the 对战 terminal page: terminal, online, practice or lan.
+var terminal_tab := "terminal"
 var library_curve: Control
 var toast: PanelContainer
 var _page_anim: Tween
@@ -134,7 +142,6 @@ var page_title_zh: Label
 var tab_dock: Control
 var tab_bar: HBoxContainer
 var page_history: Array = []
-var home_board: Control
 
 ## Even frame pacing: with V-Sync, a frame that misses its refresh waits for the next one, so a fast display (160 Hz
 ## leaves 6 ms a frame) alternates short and long frames whenever the Live2D model steps. Cap the rate at a whole
@@ -148,6 +155,7 @@ func _pace_frames() -> void:
 func _ready() -> void:
 	get_window().title="巢战 · "+ClientUpdate.current_version
 	ScreenLayout.configure(get_window(), mobile)
+	_apply_antialiasing()
 	_pace_frames()
 	if mobile: get_tree().quit_on_go_back = false
 	_build_theme()
@@ -190,8 +198,8 @@ func _ready() -> void:
 	ClientUpdate.changed.connect(_update_notice)
 	var downloads := preload("res://scripts/ui/download_hud.gd").new()
 	downloads.name = "DownloadHud"
-	# The battle table keeps its corners for its own controls.
-	downloads.hidden_when = func() -> bool: return page == "battle"
+	# The battle table keeps its corners for its own controls; the start-up screen shows its own download bar.
+	downloads.hidden_when = func() -> bool: return page == "battle" or _boot_loading
 	add_child(downloads)
 	_startup_begin()
 
@@ -242,7 +250,8 @@ func _update_notice() -> void:
 	var build := int(ClientUpdate.available.get("build", 0))
 	if build > ClientUpdate.current_build and build > update_notified:
 		update_notified = build
-		_notify("新版本 " + str(ClientUpdate.available.version) + " 已发布，可在设置 → 关于中更新。")
+		# No pop-up at the bottom: the home notice and 设置 → 关于 already say a new version is out.
+		if page == "home": _render()
 
 func _notification(what: int) -> void:
 	if what != NOTIFICATION_WM_GO_BACK_REQUEST or not mobile: return
@@ -365,7 +374,7 @@ func _render() -> void:
 		_update_library_deck()
 		return
 	if not library_restoring and is_instance_valid(library_scroll) and library_scroll.is_inside_tree():
-		library_scroll_positions.x = library_scroll.scroll_vertical
+		library_scroll_positions.x = library_scroll.scroll_vertical if mobile else library_scroll.scroll_horizontal
 		if is_instance_valid(deck_scroll): library_scroll_positions.y = deck_scroll.scroll_vertical
 	var in_battle := page == "battle"
 	menu_backdrop.set_page(page)
@@ -416,6 +425,7 @@ func _home() -> void:
 	figure.anchor_right=0.62;figure.anchor_bottom=1.0
 	figure.configure(CharacterCatalog.selected(),"home",SinCatalog.color_for({"sin":store.main_sin}) if not store.main_sin.is_empty() else Color("8d8676"))
 	var shade:=TextureRect.new();shade.mouse_filter=Control.MOUSE_FILTER_IGNORE;root.add_child(shade)
+	shade.visible=false
 	var fade:=GradientTexture2D.new();fade.fill_from=Vector2(0.5,0);fade.fill_to=Vector2(0.5,1);fade.gradient=Gradient.new()
 	fade.gradient.set_color(0,Color(0.03,0.035,0.045,0.0));fade.gradient.set_color(1,Color(0.03,0.035,0.045,0.88))
 	shade.texture=fade;shade.stretch_mode=TextureRect.STRETCH_SCALE;shade.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
@@ -427,14 +437,25 @@ func _home() -> void:
 	safe.add_theme_constant_override("margin_top",int(inset.position.y)+(12 if mobile else 24))
 	safe.add_theme_constant_override("margin_bottom",int(size.y-inset.end.y)+(12 if mobile else 26))
 	var hud:=Control.new();hud.mouse_filter=Control.MOUSE_FILTER_IGNORE;safe.add_child(hud)
+	# Both halves of the interface sit on pages turned about a vertical axis, like an open book facing the player:
+	# vertical lines stay vertical and each page's outer edge is taller than its edge at the centre (measured on the
+	# reference at about 20 %). The level ring and name plate stay flat above them.
+	var pages:={}
+	for side in ["left","right"]:
+		var book:=PerspectivePage.new(side);book.name="HomePage_"+side
+		book.anchor_left=0.0 if side=="left" else 0.5;book.anchor_right=0.5 if side=="left" else 1.0;book.anchor_bottom=1.0
+		hud.add_child(book);pages[side]=book
+	var left_page:Control=pages.left.page
+	var right_page:Control=pages.right.page
 
-	var icons:=_hbox(hud,10);icons.name="HomeIcons"
+	var icons:=_hbox(left_page,10);icons.name="HomeIcons"
 	for item in [["settings","settings-2","设置",func():_navigate("settings")],["emotes","sparkles","表情轮盘",_emote_dialog],["scene","sliders-horizontal","场景与画质",_scene_dialog],["skin","user-round","更换角色",_character_dialog]]:
 		var icon_button:=Button.new();icon_button.name="HomeIcon_"+item[0];icon_button.icon=ChaoUI.icon(item[1]);icon_button.tooltip_text=item[2]
 		icon_button.flat=true;icon_button.expand_icon=true;icon_button.custom_minimum_size=Vector2(46,46);icon_button.add_theme_constant_override("icon_max_width",28)
 		icon_button.mouse_default_cursor_shape=Control.CURSOR_POINTING_HAND;icon_button.pressed.connect(item[3]);icons.add_child(icon_button)
+	pages.left.place(icons,func():return Rect2(Vector2.ZERO,icons.get_combined_minimum_size()))
 
-	var status:=_vbox(hud,4);status.name="HomeStatus";status.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT);status.grow_horizontal=Control.GROW_DIRECTION_BEGIN
+	var status:=_vbox(right_page,4);status.name="HomeStatus";status.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT);status.grow_horizontal=Control.GROW_DIRECTION_BEGIN
 	var stamp:=Time.get_datetime_dict_from_system()
 	var clock:=ChaoUI.display(_label(status,"%04d/%02d/%02d · %02d:%02d      %s"%[stamp.year,stamp.month,stamp.day,stamp.hour,stamp.minute,ClientUpdate.current_version],14),14,Color("cfd3d8"),false)
 	clock.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT;clock.custom_minimum_size.x=320
@@ -455,7 +476,7 @@ func _home() -> void:
 	var bh_name:=BHAccount.account_name()
 	if not bh_name.is_empty(): _label(name_box,"BHworks · "+bh_name,13,GREEN)
 
-	var notice:=PanelContainer.new();notice.name="HomeNotice";hud.add_child(notice)
+	var notice:=PanelContainer.new();notice.name="HomeNotice";left_page.add_child(notice)
 	notice.add_theme_stylebox_override("panel",ChaoUI.slab(Color("0e1014d1"),Color.WHITE,16))
 	notice.anchor_top=1.0;notice.anchor_bottom=1.0;notice.offset_top=-230;notice.offset_bottom=-96;notice.offset_right=480
 	var notice_box:=_vbox(notice,4)
@@ -477,15 +498,29 @@ func _home() -> void:
 		_button(invite_actions,"免费注册  ↗",func():OS.shell_open(BHAccount.REGISTER_URL),true)
 		_button(invite_actions,"已有账户，登录",_bh_login_dialog)
 	notice.gui_input.connect(func(event):
-		if event is InputEventMouseButton and event.pressed and (ClientUpdate.newer() or ClientUpdate.live2d_missing() or ClientUpdate.live2d_ready):settings_tab="about";_navigate("settings"))
+		if event is InputEventMouseButton and event.pressed and ClientUpdate.newer():settings_tab="about";_navigate("settings"))
 
-	var smalls:=_hbox(hud,10);smalls.anchor_top=1.0;smalls.anchor_bottom=1.0;smalls.offset_top=-66;smalls.offset_bottom=0
-	for item in [["gacha","PACKS","抽卡","light",func():_navigate("gacha")],["emotes","EMOTE","表情轮盘","light",_emote_dialog],["scene","SCENE",str(BattleSceneCatalog.preset().name),"light",_scene_dialog],["skin","SKIN","更换角色","dark",_character_dialog]]:
+	pages.right.place(status,func():
+		var need:=status.get_combined_minimum_size()
+		return Rect2(Vector2(right_page.size.x-need.x,0),need))
+	pages.left.place(notice,func():
+		var need:=Vector2(480,maxf(134.0,notice.get_combined_minimum_size().y))
+		return Rect2(Vector2(0,left_page.size.y-96.0-need.y),need))
+	var smalls:=_hbox(left_page,10)
+	for item in [["gacha","PACKS","抽卡","light",func():_navigate("gacha")],["emotes","EMOTE","表情轮盘","light",_emote_dialog],["scene","SCENE",HomeScenePack.selected_name(),"light",_scene_dialog],["skin","SKIN","更换角色","dark",_character_dialog]]:
 		var small:=HomeTile.new();small.name="Home_"+item[0];small.en=item[1];small.zh=item[2];small.kind=item[3];small.compact=true;small.title_size=26
 		small.custom_minimum_size=Vector2(156,62);small.pressed.connect(item[4]);smalls.add_child(small)
+	pages.left.place(smalls,func():
+		var need:=smalls.get_combined_minimum_size()
+		return Rect2(Vector2(0,left_page.size.y-need.y),need))
 
-	# The board is laid out at a fixed design size, scaled to fit, and tilted a little like a projected panel.
-	home_board=Control.new();home_board.name="HomeMenu";home_board.mouse_filter=Control.MOUSE_FILTER_IGNORE;home_board.size=Vector2(700,668);hud.add_child(home_board)
+	# The board is laid out at a fixed design size (700 x 668), scaled to fit the right page (never enlarged) and put on
+	# the page tile by tile.
+	var board_area:=func(rect:Rect2)->Rect2:
+		var room:=right_page.size
+		var fit:=clampf(minf((room.y-150.0)/668.0,room.x*0.96/700.0),0.4,1.0)
+		var origin:=Vector2(room.x-700.0*fit-8.0,maxf(96.0,(room.y-668.0*fit)*0.55))
+		return Rect2(origin+rect.position*fit,rect.size*fit)
 	var latest:=store.latest_cards().size()
 	var tiles:=[
 		["battle",Rect2(0,0,700,200),{"en":"BATTLE","zh":"联网对战","count":"%02d"%store.deck_ids.size(),"count_caption":"DECK / 40","chip":"当前牌组","note":"%s · %s"%[store.deck_name,_deck_sin_text(store.main_sin,store.ally_sin)],"bar":true,"glyph":"swords","title_size":66},func():_navigate("network")],
@@ -495,39 +530,68 @@ func _home() -> void:
 		["keywords",Rect2(476,382,224,150),{"en":"CODEX","zh":"词条图鉴","strip":true,"glyph":"book-open","title_size":52},func():_navigate("keywords")],
 		["profile",Rect2(0,548,460,120),{"en":"PROFILE","zh":"个人档案 · 战局分析","kind":"dark","glyph":"chart-no-axes-column","title_size":52},func():_navigate("profile")],
 		["settings",Rect2(476,548,224,120),{"en":"SETTINGS","zh":"设置","kind":"dark","glyph":"settings-2","title_size":46},func():_navigate("settings")]]
+	var order:=0
 	for item in tiles:
 		var tile:=HomeTile.new();tile.name="Home_"+item[0]
 		var rect:Rect2=item[1]
-		# Each row sits a little further left than the one above: a cheap perspective that keeps clicks exact.
-		tile.position=rect.position+Vector2(-rect.position.y*0.05,0);tile.size=rect.size
+		tile.size=rect.size
 		for key in item[2]: tile.set(key,item[2][key])
-		tile.pressed.connect(item[3]);home_board.add_child(tile)
-	var place_board:=func():
-		if not is_instance_valid(home_board): return
-		var room:=hud.size
-		var fit:=minf(minf((room.y-150.0)/668.0,room.x*0.5/700.0),1.15)
-		home_board.scale=Vector2.ONE*maxf(fit,0.4)
-		home_board.rotation=-0.022
-		var drawn:=home_board.size*home_board.scale
-		home_board.position=Vector2(room.x-drawn.x+12,maxf(96.0,(room.y-drawn.y)*0.55))
-	hud.resized.connect(place_board)
-	place_board.call_deferred()
+		tile.pressed.connect(item[3]);right_page.add_child(tile)
+		pages.right.place(tile,board_area.bind(rect),rect.size)
+		_tile_entrance(tile,order);order+=1
 	# Mouse parallax with the depths of the open-source ak-ui dashboard (MIT): character 0.065, interface 0.12.
 	var parallax:=HomeParallax.new();parallax.name="HomeParallax";root.add_child(parallax)
 	parallax.add_layer(figure,HomeParallax.depth(0.065))
-	for layer in [home_board,ident,notice,smalls,icons,status]:parallax.add_layer(layer,HomeParallax.depth(0.12))
+	# The pages move the same way as the pointer pushes them, at different speeds: the right page (the menu) fastest,
+	# the left page and the name plate slower, the character slowest.
+	parallax.add_layer(pages.left,HomeParallax.depth(0.13))
+	parallax.add_layer(ident,HomeParallax.depth(0.13))
+	parallax.add_layer(pages.right,HomeParallax.depth(0.24))
+
+## Tiles fade in one after another when the home page opens.
+func _tile_entrance(tile: Control, order: int) -> void:
+	if not audio_system.preferences.animations: return
+	# The page owns position and scale, so the tiles only fade in, one after another.
+	tile.modulate.a=0.0
+	var tween:=tile.create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tween.tween_property(tile,"modulate:a",1.0,0.32).set_delay(0.045*order)
+
+## Card art for the big home tiles: a card of the current deck for battle, an elite for the library, the newest card for
+## the workshop. Missing art leaves the tile plain.
+func _tile_art(tile: HomeTile, which: String) -> void:
+	var pick:={}
+	var cards:Array=store.latest_cards().filter(func(r): return r.get("art") is Dictionary and not str(r.art.get("id","")).is_empty())
+	if cards.is_empty(): return
+	match which:
+		"battle":
+			for id in store.deck_ids:
+				var record:=store.get_card(id)
+				if record.get("art") is Dictionary: pick=record;break
+		"library":
+			for record in cards:
+				if DeckRules.rarity(record.definition)=="elite": pick=record;break
+		"workshop":
+			pick=cards[cards.size()-1]
+	if pick.is_empty(): pick=cards[hash(which)%cards.size()]
+	var texture:Texture2D=await CardArtCache.load_art(str(pick.art.id),get_tree())
+	if texture!=null and is_instance_valid(tile): tile.art=texture
 
 func _home_notice() -> String:
 	if ClientUpdate.newer(): return "新版本 %s 已发布，点这里更新。" % str(ClientUpdate.available.get("version",""))
-	if ClientUpdate.live2d_missing(): return "缺少 Live2D 组件，角色只显示立绘。点这里下载（约 1 MB）。"
-	if ClientUpdate.live2d_ready: return "Live2D 组件已下载，重启游戏后生效。"
 	if not info_text.is_empty(): return info_text
 	return "卡库启动时自动更新。做好的卡在工坊打包，测试后一次提交。"
 
 func _character_dialog() -> void:
 	var panel:=_modal("选择角色")
 	_text(panel,"角色只改变你的形象，不影响总部卡和规则。对手没有这个角色时会看到默认指挥官。",13,MUTED)
-	var row:=_hbox(panel,14)
+	# Many characters: a grid that scrolls vertically.
+	var scroll:=ScrollContainer.new();scroll.name="CharacterScroll"
+	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.custom_minimum_size=Vector2(minf(size.x*0.86,1080.0),minf(size.y*0.62,600.0))
+	panel.add_child(scroll)
+	var row:=GridContainer.new();row.columns=3 if mobile else 5
+	row.add_theme_constant_override("h_separation",14);row.add_theme_constant_override("v_separation",14)
+	scroll.add_child(row)
 	for entry in CharacterCatalog.entries():
 		var id:String=entry.id
 		var tile:=_panel(row);tile.custom_minimum_size=Vector2(180,0)
@@ -537,7 +601,6 @@ func _character_dialog() -> void:
 		if not str(entry.get("credits","")).is_empty():_text(tile,str(entry.credits).get_slice("\n",1).strip_edges(),11,MUTED)
 		var active:=id==CharacterCatalog.selected()
 		_button(tile,"使用中" if active else "选择",func():CharacterCatalog.choose(id);_close_modal();_render(),active)
-	_text(panel,"Live2D 动态形象仅 Windows 版提供，安卓版显示立绘。" if CharacterCatalog.live2d_available() else "当前版本未安装 Live2D 组件，显示立绘。",12,MUTED)
 	_button(panel,"关闭",_close_modal)
 
 func _animate_page() -> void:
@@ -549,14 +612,8 @@ func _animate_page() -> void:
 
 func _scene_dialog() -> void:
 	var panel:=_modal("场景与画质")
-	for entry in BattleSceneCatalog.entries():
-		var selected:bool=entry.id==BattleSceneCatalog.selected()
-		_button(panel,str(entry.name)+( "  ·  使用中" if selected else ""),func():
-			BattleSceneCatalog.choose(entry.id)
-			menu_backdrop.refresh_scene()
-			if is_instance_valid(battle_view):battle_view.backdrop.set_scene(entry.id)
-			_close_modal();_render()
-		,selected)
+	panel.custom_minimum_size.x=minf(980,ScreenLayout.safe_rect(self).size.x-64)
+	_home_scene_picker(panel)
 	_label(panel,"画质",14,MUTED)
 	var qualities:=["low","balanced","high"]
 	var quality:=_option(panel,["轻量","均衡","高"],maxi(0,qualities.find(BattleSceneCatalog.quality)))
@@ -565,8 +622,29 @@ func _scene_dialog() -> void:
 		menu_backdrop.refresh_scene()
 		if is_instance_valid(battle_view):battle_view.backdrop.set_scene(BattleSceneCatalog.selected());battle_view.backdrop._resize()
 	)
-	_text(panel,"场景仅影响本机画面。",12,MUTED)
+	_text(panel,"场景仅影响本机画面。对战使用的 3D 场景在 设置 → 显示与场景 里选择。",12,MUTED)
 	_button(panel,"关闭",_close_modal)
+
+## Home-screen scene grid (3D stages and the downloadable scene pack); picking one switches the backdrop and its song.
+func _home_scene_picker(parent: Control) -> HomeScenePicker:
+	var picker:=HomeScenePicker.new();picker.name="HomeScenePicker";picker.mobile=mobile
+	picker.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	parent.add_child(picker)
+	picker.changed.connect(func():
+		menu_backdrop.refresh_scene()
+		if is_instance_valid(battle_view):battle_view.backdrop.set_scene(BattleSceneCatalog.selected())
+		var tile:=content.find_child("Home_scene",true,false) if is_instance_valid(content) else null
+		if tile!=null:tile.zh=HomeScenePack.selected_name();tile.queue_redraw())
+	return picker
+
+func _scene_credits() -> void:
+	var info:=_modal("场景来源")
+	_text(info,HomeScenePack.source_note(),17)
+	var lines:=PackedStringArray()
+	for item in HomeScenePack.entries():
+		lines.append(str(item.name)+"  ·  "+(HomeScenePack.song_text(item) if item.has("music") else "暂无配乐"))
+	_text(info,"\n".join(lines),14,MUTED)
+	_text(info,"场景名称与简介沿用原作。3D 场景模型来自 Kenney，材质与环境光来自 Poly Haven（CC0）。",13,MUTED)
 
 func _workshop() -> void:
 	_heading("创作工坊","")
@@ -1460,8 +1538,30 @@ func _library() -> void:
 	cost_filter.fit_to_longest_item = false
 	cost_filter.custom_minimum_size.x = 120
 	cost_filter.item_selected.connect(func(index): library_cost=index if index>0 else -1; _populate_library())
+	library_deck_bar = null
+	if not mobile:
+		library_deck_bar = _hbox(content, 8)
+		library_deck_bar.name = "LibraryDeckBar"
+		var bar_title := _button(library_deck_bar, store.deck_name, _save_deck_dialog)
+		bar_title.name = "BarDeckTitle"; bar_title.tooltip_text = "命名与保存"; bar_title.add_theme_font_size_override("font_size", 18)
+		_label(library_deck_bar, "", 18, GOLD).name = "BarDeckCount"
+		_button(library_deck_bar, "主、副罪孽", _deck_sins_dialog).name = "BarDeckSins"
+		_button(library_deck_bar, "阵营", _deck_faction_dialog).name = "BarDeckFaction"
+		_button(library_deck_bar, "总部", _headquarters_dialog).name = "BarDeckHq"
+		var bar_status := _label(library_deck_bar, "", 12, MUTED)
+		bar_status.name = "BarDeckStatus"; bar_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		bar_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; bar_status.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		_button(library_deck_bar, "保存", _save_deck_dialog, true)
+		_button(library_deck_bar, "导入", func(): _deck_browser(false))
+		_button(library_deck_bar, "导出", func(): _export_deck_dialog(store.export_current_deck(), store.deck_name))
 	var row := _hbox(content,20)
 	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	library_focus = ""
+	if not mobile:
+		library_detail = _panel(row)
+		library_detail.name = "LibraryDetail"
+		library_detail.custom_minimum_size.x = 300
+		_library_show_detail("")
 	library_drop = DeckDropScript.new()
 	library_drop.name = "LibraryDrop"
 	library_drop.accepted_type = "deck_remove"
@@ -1472,7 +1572,9 @@ func _library() -> void:
 	var shelf := _vbox(library_drop, 14)
 	shelf.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	library_scroll = ScrollContainer.new()
-	library_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	library_scroll.name = "LibraryShelf"
+	library_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED if mobile else ScrollContainer.SCROLL_MODE_AUTO
+	if not mobile: library_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	library_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	library_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	shelf.add_child(library_scroll)
@@ -1480,7 +1582,7 @@ func _library() -> void:
 	library_grid.columns = 4
 	library_grid.add_theme_constant_override("h_separation", 20)
 	library_grid.add_theme_constant_override("v_separation", 24)
-	library_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	library_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL if mobile else Control.SIZE_SHRINK_BEGIN
 	library_scroll.add_child(library_grid)
 	library_scroll.resized.connect(_fit_library_grid)
 	library_card_nodes.clear()
@@ -1491,6 +1593,7 @@ func _library() -> void:
 	deck_drop.add_theme_stylebox_override("panel", ChaoUI.style(Color("141414ed"),Color("adadad33"),12,16))
 	deck_drop.card_dropped.connect(_library_add_card)
 	row.add_child(deck_drop)
+	deck_drop.visible = mobile
 	var side := _vbox(deck_drop,12)
 	_label(side,"当前构筑",10,MUTED)
 	var deck_header := _hbox(side)
@@ -1535,6 +1638,9 @@ func _library() -> void:
 ## Columns and card width so the cards fill the shelf edge to edge (cards between 176 and 236 px wide).
 func _fit_library_grid() -> void:
 	if not is_instance_valid(library_grid) or not is_instance_valid(library_scroll): return
+	if not mobile:
+		_fit_library_rows()
+		return
 	var gap := 20.0
 	var room := library_scroll.size.x - 14.0
 	if room <= 0.0: return
@@ -1547,6 +1653,68 @@ func _fit_library_grid() -> void:
 		column.custom_minimum_size.x = library_card_width
 		column.get_child(0).custom_minimum_size = CardScript.full_size(library_card_width)
 
+## Desktop shelf: two rows as tall as the shelf allows, filled column by column (top, bottom, next column), like a
+## roster that scrolls sideways.
+func _fit_library_rows() -> void:
+	var gap := 20.0
+	# The shelf grows with its cards, so measure the room left on screen above the navigation bar instead.
+	var top := library_scroll.get_global_rect().position.y
+	var bottom := get_viewport_rect().size.y - (150.0 if not mobile else 120.0)
+	var room := bottom - top - gap - 30.0
+	if room <= 0.0: return
+	var aspect := CardScript.full_size(100.0).y / 100.0
+	var width := floorf(clampf(room / 2.0 / aspect, 120.0, 236.0))
+	var shown: Array = []
+	for child in library_grid.get_children():
+		if child is Control and (child as Control).visible: shown.append(child)
+	var columns := maxi(1, ceili(shown.size() / 2.0))
+	library_grid.columns = columns
+	library_grid.add_theme_constant_override("v_separation", int(gap))
+	if not is_equal_approx(width, library_card_width):
+		library_card_width = width
+		for column in library_card_nodes.values():
+			column.custom_minimum_size.x = library_card_width
+			column.get_child(0).custom_minimum_size = CardScript.full_size(library_card_width)
+	# GridContainer fills row by row and skips hidden children: put the shown cards first, in row-major order, so that
+	# reading down each column follows the sort order (top, bottom, next column).
+	var order: Array = []
+	for row in 2:
+		for column in columns:
+			var index := column * 2 + row
+			if index < shown.size(): order.append(shown[index])
+	for position in order.size(): library_grid.move_child(order[position], position)
+
+## The detail panel: the card in full with its rules, and buttons to add it or open the full details.
+func _library_show_detail(id: String) -> void:
+	if not is_instance_valid(library_detail): return
+	if id == library_focus and library_detail.get_child_count() > 0: return
+	library_focus = id
+	for child in library_detail.get_children(): library_detail.remove_child(child); child.queue_free()
+	var record := store.get_card(id) if not id.is_empty() else {}
+	if record.is_empty():
+		_label(library_detail, "卡牌详情", 22)
+		_text(library_detail, "把鼠标移到卡牌上查看详情。左键加入一张，右键拿出一张；牌组里的卡有蓝框，左上角是张数。滚轮左右翻看卡库。", 14, MUTED)
+		return
+	var face := CardScript.new()
+	face.spec = store.display_definition(record)
+	face.art_id = str(record.get("art", {}).get("id", ""))
+	face.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	face.custom_minimum_size = CardScript.full_size(244)
+	face.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	library_detail.add_child(face)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	library_detail.add_child(scroll)
+	var info := _vbox(scroll, 8)
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_rules_info(info, face.spec)
+	var actions := _hbox(library_detail, 6)
+	var add := _button(actions, "加入牌组" if record.definition.kind != "hq" else "设为总部", func(): _library_add_card(id), true)
+	add.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	add.disabled = not DeckRules.can_include(record.definition)
+	_button(actions, "完整详情", func(): _card_details(store.get_card(id)))
+
 ## A small lift under the pointer; the halo is the face's own.
 func _lift_card(face: Control, up: bool) -> void:
 	if not is_instance_valid(face): return
@@ -1555,19 +1723,34 @@ func _lift_card(face: Control, up: bool) -> void:
 	var tween := face.create_tween()
 	tween.tween_property(face, "scale", Vector2.ONE * (1.035 if up else 1.0), 0.12).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
-## "×N" in the top-right corner of a library card that is already in the deck.
+## A card already in the deck: a blue frame round it and the number of copies in its top-left corner.
 func _deck_badge(face: Control, copies: int) -> void:
 	var badge: Label = face.get_node_or_null("DeckCopies")
+	var frame: Panel = face.get_node_or_null("DeckFrame")
 	if copies <= 0:
 		if badge != null: badge.visible = false
+		if frame != null: frame.visible = false
 		return
+	if frame == null:
+		frame = Panel.new()
+		frame.name = "DeckFrame"
+		frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var outline := StyleBoxFlat.new()
+		outline.draw_center = false
+		outline.border_color = ChaoUI.CYAN
+		outline.set_border_width_all(4)
+		outline.anti_aliasing = true
+		frame.add_theme_stylebox_override("panel", outline)
+		frame.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		face.add_child(frame)
+	frame.visible = true
 	if badge == null:
 		badge = Label.new()
 		badge.name = "DeckCopies"
 		badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		badge.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		badge.add_theme_font_size_override("font_size", 15)
+		badge.add_theme_font_size_override("font_size", 20)
 		badge.add_theme_color_override("font_color", Color.WHITE)
 		var box := ChaoUI.style(ChaoUI.CYAN, ChaoUI.CYAN, 0, 4)
 		box.content_margin_left = 9
@@ -1575,13 +1758,26 @@ func _deck_badge(face: Control, copies: int) -> void:
 		box.shadow_color = Color(0, 0, 0, 0.45)
 		box.shadow_size = 4
 		badge.add_theme_stylebox_override("normal", box)
-		badge.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-		badge.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-		badge.offset_right = -8
-		badge.offset_top = 40
+		badge.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+		badge.offset_left = 0
+		badge.offset_top = 0
 		face.add_child(badge)
 	badge.visible = true
-	badge.text = "×%d" % copies
+	badge.text = str(copies)
+	face.move_child(frame, face.get_child_count() - 1)
+	face.move_child(badge, face.get_child_count() - 1)
+
+func _update_deck_bar() -> void:
+	if not is_instance_valid(library_deck_bar) or not is_instance_valid(deck_drop): return
+	var copy := func(bar_name: String, source: Node):
+		var target: Control = library_deck_bar.get_node_or_null(bar_name)
+		if target != null and source != null: target.set("text", str(source.get("text")))
+	copy.call("BarDeckSins", deck_drop.find_child("DeckSinsButton", true, false))
+	copy.call("BarDeckFaction", deck_drop.find_child("DeckFactionButton", true, false))
+	copy.call("BarDeckStatus", deck_drop.find_child("DeckRulesStatus", true, false))
+	copy.call("BarDeckHq", library_headquarters)
+	(library_deck_bar.get_node("BarDeckTitle") as Button).text = store.deck_name
+	(library_deck_bar.get_node("BarDeckCount") as Label).text = "%02d / 40" % store.deck_ids.size()
 
 func _update_library_badges() -> void:
 	for id in library_card_nodes:
@@ -1593,7 +1789,8 @@ func _restore_library_scroll(shelf: ScrollContainer, deck: ScrollContainer) -> v
 	await get_tree().process_frame
 	await get_tree().process_frame
 	if not is_instance_valid(shelf) or not shelf.is_inside_tree() or shelf != library_scroll: return
-	shelf.scroll_vertical = library_scroll_positions.x
+	if mobile: shelf.scroll_vertical = library_scroll_positions.x
+	else: shelf.scroll_horizontal = library_scroll_positions.x
 	deck.scroll_vertical = library_scroll_positions.y
 	library_restoring = false
 
@@ -1607,7 +1804,12 @@ func _library_add_card(id: String) -> void:
 
 func _library_card_details_input(event: InputEvent, id: String) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_RIGHT:
-		_card_details(store.get_card(id))
+		if is_instance_valid(library_detail):
+			_library_show_detail(id)
+			if store.deck_count(id) > 0:
+				store.remove_from_deck(id)
+				audio_system.sound("close")
+		else: _card_details(store.get_card(id))
 
 func _new_deck_dialog(first_card := "") -> void:
 	var panel := _modal("新建牌组")
@@ -2048,6 +2250,7 @@ func _update_library_deck() -> void:
 		library_headquarters.text="总部 · "+str(hq.get("definition",{}).get("name","默认"))
 	library_deck_count.text = "%02d / 40" % store.deck_ids.size()
 	_update_library_badges()
+	_update_deck_bar()
 	var progress:=deck_drop.find_child("DeckProgress",true,false)
 	if progress!=null:progress.value=store.deck_ids.size()
 	if is_instance_valid(library_curve):
@@ -2173,8 +2376,11 @@ func _populate_library() -> void:
 			face.drag_payload = {"type":"deck_add","card_id":id} if DeckRules.can_include(entry.definition) else {}
 			face.art_id = str(entry.get("art", {}).get("id", ""))
 			face.pressed.connect(func():
-				if is_instance_valid(face) and face.is_inside_tree() and not face.ignore_touch_click(): _library_add_card(id)
+				if is_instance_valid(face) and face.is_inside_tree() and not face.ignore_touch_click():
+					_library_add_card(id)
+					_library_show_detail(id)
 			,CONNECT_DEFERRED)
+			face.mouse_entered.connect(func(): _library_show_detail(id))
 			face.gui_input.connect(func(event):_library_card_details_input(event,id))
 			face.touch_gate.inspect_requested = func(): _card_details(store.get_card(id))
 			face.drag_started.connect(func(_data): _close_modal(false))
@@ -2194,6 +2400,7 @@ func _populate_library() -> void:
 			face.refresh_art()
 			face.queue_redraw()
 		if column.get_index() != index: library_grid.move_child(column, index)
+	if not mobile: _fit_library_rows.call_deferred()
 	if is_instance_valid(library_drop): library_drop.forward_children()
 
 func _card_details(record: Dictionary) -> void:
@@ -2483,38 +2690,155 @@ func _manual_keyword_dialog() -> void:
 		else: _notify(result.error)
 	, true)
 
+## 对战 page, laid out as a terminal: the page for the chosen mode above, the mode bar along the bottom. 终端 gives an
+## overview (online play first, then the deck, the to-do list, server status and the quick modes); 联网对战, 练习 and
+## 局域网 open their own page; 观战 and 战绩 jump straight to the dialog or the record.
 func _network_lobby() -> void:
 	var heading:=_hbox(content);_spacer(heading)
 	if match_controller.mode!="menu":
 		_button(heading,"返回进行中的对局",func():_navigate("battle"),true)
 	_button(heading,"切换牌组",_saved_decks_dialog)
-	var side:=_vbox(content,18);side.size_flags_vertical=Control.SIZE_EXPAND_FILL
-	# Online play is the main way to play; practice and LAN direct connect sit below it.
-	var online:=_panel(side)
-	if not mobile: online.size_flags_vertical=Control.SIZE_EXPAND_FILL
-	var title:=_hbox(online,14)
-	var mark:=TextureRect.new();mark.texture=ChaoUI.icon("swords");mark.custom_minimum_size=Vector2(44,44);mark.expand_mode=TextureRect.EXPAND_IGNORE_SIZE;mark.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED;title.add_child(mark)
-	var titles:=_vbox(title,2)
-	_label(titles,"联网对战",34);_label(titles,"ONLINE · chao.xiangwu.cc",12,GOLD)
-	_text(online,"和任何地方的对手对战：不需要同一局域网，也不用设置端口。建房后把 6 位房间号发给对手，对手输入房间号即可加入。",16,MUTED)
-	_text(online,"出战牌组："+store.deck_name+"  ·  %d / 40"%store.deck_ids.size(),15,MUTED)
-	_spacer(online,true)
-	_bh_account_row(online)
-	var online_actions:=_hbox(online,12)
+	var body:=_hbox(content,16);body.name="TerminalBody";body.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	match terminal_tab:
+		"online": _terminal_mode(body,"ONLINE","联网对战","和任何地方的对手对战：不需要同一局域网，也不用设置端口。建房后把 6 位房间号发给对手，对手输入房间号即可加入；观战可以跟随任意一方。","wifi",true)
+		"practice": _terminal_mode(body,"PRACTICE","练习场","用当前牌组和自己镜像对战，熟悉卡牌和连招。练习中按 F8 打开练习控制台，可以摸指定的牌、调整指挥点。","swords",false)
+		"lan": _terminal_mode(body,"LAN","局域网直连","同一网络下的设备直接连接，不经过服务器，不需要账户，适合线下聚会。双方需要使用相同版本。","monitor",false)
+		_: _terminal_overview(body)
+	_terminal_bar(content)
+
+func _terminal_overview(body: HBoxContainer) -> void:
+	var left:=_vbox(body,14);left.size_flags_horizontal=Control.SIZE_EXPAND_FILL;left.size_flags_stretch_ratio=1.7
+	var banner:=_terminal_tile(left,"ONLINE","联网对战","dark",0)
+	banner.size_flags_vertical=Control.SIZE_EXPAND_FILL;banner.glyph="wifi";banner.bar=true
+	var inside:=_tile_body(banner,150 if not mobile else 110)
+	_text(inside,"和任何地方的对手对战：不需要同一局域网，也不用设置端口。建房后把 6 位房间号发给对手即可。",15,Color("d5d9de"))
+	_spacer(inside,true)
+	_bh_account_row(inside)
+	var actions:=_hbox(inside,12)
 	for action in [["创建房间",_host_online,true],["加入房间",_online_join_dialog.bind(false),true],["观战",_online_join_dialog.bind(true),false]]:
-		var button:=_button(online_actions,action[0],action[1],action[2])
-		button.custom_minimum_size=Vector2(0 if mobile else 176,56)
+		var button:=_button(actions,action[0],action[1],action[2])
+		button.custom_minimum_size=Vector2(0 if mobile else 170,54);button.add_theme_font_size_override("font_size",19)
 		if mobile: button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		button.add_theme_font_size_override("font_size",20)
-	var lower:BoxContainer=_vbox(side,18) if mobile else _hbox(side,18)
-	var practice:=_panel(lower);practice.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	_label(practice,"练习场",21);_text(practice,"用当前牌组和自己镜像练习。",14,MUTED)
-	var practice_actions:=_hbox(practice)
-	_button(practice_actions,"开始练习",_start_solo)
-	_button(practice_actions,"编辑当前牌组",func():_navigate("library"))
-	var lan:=_panel(lower);lan.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	_label(lan,"局域网直连",21);_text(lan,"同一网络下的设备直接连接，不经过服务器。",14,MUTED)
-	_button(lan,"直连设备",_lan_dialog)
+	var deck:=_terminal_tile(left,"DECK","出战牌组","light",1,func():_navigate("library"))
+	deck.custom_minimum_size.y=104 if not mobile else 88
+	deck.note="%d / 40  ·  %s  ·  %s"%[store.deck_ids.size(),store.deck_name,_deck_sin_text(store.main_sin,store.ally_sin)];deck.title_size=34;deck.strip=true
+	var right:=_vbox(body,12);right.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var todo:=_terminal_tile(right,"TO-DO","待办","light",2)
+	todo.custom_minimum_size.y=236;todo.title_size=30;todo.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	var list:=_tile_body(todo,86)
+	var signed_in:=not BHAccount.account_name().is_empty()
+	for item in [[signed_in,"登录 BHworks 账户","联网对战需要",_bh_login_dialog],[store.deck_ids.size()==40,"牌组凑满 40 张","%d / 40"%store.deck_ids.size(),func():_navigate("library")],
+			[not store.main_sin.is_empty() and not store.ally_sin.is_empty(),"选好主、副罪孽",_deck_sin_text(store.main_sin,store.ally_sin),_deck_sins_dialog]]:
+		var row:=_hbox(list,10)
+		var mark:=_label(row,"✓" if item[0] else "○",16,GREEN if item[0] else ChaoUI.ORANGE);mark.custom_minimum_size.x=18
+		var name:=_label(row,item[1],15,ChaoUI.INK);name.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		_label(row,item[2],12,ChaoUI.INK_MUTED)
+		if not item[0]:
+			var go:=_button(row,"前往",item[3]);go.custom_minimum_size=Vector2(60,30);go.add_theme_font_size_override("font_size",13)
+	var status:=_terminal_tile(right,"STATUS","全服动态","dark",3,func():_navigate("statistics"))
+	status.custom_minimum_size.y=112;status.title_size=34;status.glyph="chart-no-axes-column";status.note="正在读取……"
+	_terminal_status(status)
+	var quick:=_hbox(right,12);quick.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	var practice:=_terminal_tile(quick,"PRACTICE","练习场","light",4,_start_solo)
+	practice.size_flags_horizontal=Control.SIZE_EXPAND_FILL;practice.size_flags_vertical=Control.SIZE_EXPAND_FILL;practice.glyph="swords";practice.title_size=30;practice.note="镜像练习"
+	var lan:=_terminal_tile(quick,"LAN","局域网","dark",5,_lan_dialog)
+	lan.size_flags_horizontal=Control.SIZE_EXPAND_FILL;lan.size_flags_vertical=Control.SIZE_EXPAND_FILL;lan.glyph="monitor";lan.title_size=30;lan.note="直连设备"
+
+## One mode's page: a large tile with the description and the mode's actions, and the deck beside it.
+func _terminal_mode(body: HBoxContainer, en: String, zh: String, about: String, glyph: String, online: bool) -> void:
+	var main_tile:=_terminal_tile(body,en,zh,"dark",0)
+	main_tile.size_flags_horizontal=Control.SIZE_EXPAND_FILL;main_tile.size_flags_stretch_ratio=1.7;main_tile.glyph=glyph;main_tile.bar=true
+	var inside:=_tile_body(main_tile,150 if not mobile else 110)
+	_text(inside,about,16,Color("d5d9de"))
+	_spacer(inside,true)
+	var actions:=_hbox(inside,12)
+	var list:Array=[["创建房间",_host_online,true],["加入房间",_online_join_dialog.bind(false),true],["观战",_online_join_dialog.bind(true),false]]
+	if online: _bh_account_row(inside); inside.move_child(inside.get_child(inside.get_child_count()-1),inside.get_child_count()-2)
+	elif en=="PRACTICE": list=[["开始练习",_start_solo,true],["编辑当前牌组",func():_navigate("library"),false]]
+	else: list=[["直连设备",_lan_dialog,true]]
+	for action in list:
+		var button:=_button(actions,action[0],action[1],action[2])
+		button.custom_minimum_size=Vector2(0 if mobile else 170,54);button.add_theme_font_size_override("font_size",19)
+	var side:=_vbox(body,12);side.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var deck:=_terminal_tile(side,"DECK","出战牌组","light",1,func():_navigate("library"))
+	deck.size_flags_vertical=Control.SIZE_EXPAND_FILL;deck.count="%02d"%store.deck_ids.size();deck.count_caption="DECK / 40"
+	deck.note=store.deck_name;deck.title_size=34;deck.strip=true
+	var swap:=_terminal_tile(side,"SWITCH","切换牌组","dark",2,_saved_decks_dialog)
+	swap.custom_minimum_size.y=96;swap.title_size=30;swap.glyph="layers";swap.note="%d 套已保存"%store.local_decks.size()
+
+## A HomeTile in a container (slides in with the others).
+func _terminal_tile(parent: Control, en: String, zh: String, kind: String, order: int, pressed: Callable = Callable()) -> HomeTile:
+	var tile:=HomeTile.new();tile.en=en;tile.zh=zh;tile.kind=kind;tile.title_size=52 if not mobile else 40
+	tile.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	if pressed.is_valid(): tile.pressed.connect(pressed)
+	else: tile.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	parent.add_child(tile)
+	_terminal_entrance(tile,order)
+	return tile
+
+## Controls placed inside a tile, below its title.
+func _tile_body(tile: Control, top: int) -> VBoxContainer:
+	var margin:=MarginContainer.new();margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	margin.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	for side in ["left","right","bottom"]: margin.add_theme_constant_override("margin_"+side,24 if not mobile else 14)
+	margin.add_theme_constant_override("margin_top",top)
+	tile.add_child(margin)
+	var box:=_vbox(margin,10);box.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	return box
+
+## Terminal tiles fade and grow into place one after another (containers own their positions, so scale is used).
+func _terminal_entrance(tile: Control, order: int) -> void:
+	if not audio_system.preferences.animations: return
+	tile.modulate.a=0.0;tile.scale=Vector2.ONE*0.96
+	var start:=func():
+		if not is_instance_valid(tile): return
+		tile.pivot_offset=tile.size/2.0
+		var tween:=tile.create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		tween.tween_property(tile,"modulate:a",1.0,0.28).set_delay(0.05*order)
+		tween.tween_property(tile,"scale",Vector2.ONE,0.34).set_delay(0.05*order)
+	start.call_deferred()
+
+func _terminal_mode_pressed(id: String) -> void:
+	audio_system.sound("open")
+	match id:
+		"watch": _online_join_dialog(true)
+		"record": _navigate("profile")
+		_:
+			if terminal_tab!=id:
+				terminal_tab=id
+				_render()
+
+## Online players and today's matches from the relay.
+func _terminal_status(tile: HomeTile) -> void:
+	var result:Dictionary=await BHAccount.fetch_json(self,"https://chao.xiangwu.cc/relay/health")
+	if not is_instance_valid(tile): return
+	if result.ok and result.data is Dictionary:
+		tile.note="在线 %d · 今日对局 %d · 进行中 %d"%[int(result.data.get("online",0)),int(result.data.get("matches_today",0)),int(result.data.get("matches_live",0))]
+	else: tile.note="暂时无法连接联机服务"
+	tile.queue_redraw()
+
+## The mode bar along the bottom: the current mode shows its name under a marker.
+func _terminal_bar(parent: Control) -> void:
+	var bar:=PanelContainer.new();bar.name="TerminalModes"
+	var box:=StyleBoxFlat.new();box.bg_color=Color("1a1c20e8");box.border_width_top=1;box.border_color=Color("ffffff22")
+	box.content_margin_top=6;box.content_margin_bottom=6;bar.add_theme_stylebox_override("panel",box);parent.add_child(bar)
+	var row:=HBoxContainer.new();row.alignment=BoxContainer.ALIGNMENT_CENTER;row.add_theme_constant_override("separation",8 if mobile else 26);bar.add_child(row)
+	for mode in [["terminal","终端","house"],["online","联网对战","wifi"],["practice","练习","swords"],["lan","局域网","monitor"],["watch","观战","eye"],["record","战绩","chart-no-axes-column"]]:
+		var active:bool=terminal_tab==mode[0]
+		var button:=Button.new();button.name="Mode_"+mode[0];button.flat=true;button.focus_mode=Control.FOCUS_NONE
+		button.icon=ChaoUI.icon(mode[2]);button.expand_icon=false;button.text=mode[1]
+		button.vertical_icon_alignment=VERTICAL_ALIGNMENT_TOP;button.icon_alignment=HORIZONTAL_ALIGNMENT_CENTER
+		button.add_theme_constant_override("icon_max_width",30);button.custom_minimum_size=Vector2(92,64)
+		button.add_theme_font_size_override("font_size",13)
+		button.add_theme_color_override("font_color",Color.WHITE if active else Color("8d9298"))
+		button.add_theme_color_override("icon_normal_color",Color.WHITE if active else Color("8d9298"))
+		button.add_theme_color_override("font_hover_color",Color.WHITE);button.add_theme_color_override("icon_hover_color",Color.WHITE)
+		button.mouse_default_cursor_shape=Control.CURSOR_POINTING_HAND
+		if active:
+			var marker:=ColorRect.new();marker.color=ChaoUI.CYAN;marker.custom_minimum_size=Vector2(0,3)
+			marker.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE);marker.offset_top=-3;marker.mouse_filter=Control.MOUSE_FILTER_IGNORE;button.add_child(marker)
+		button.pressed.connect(_terminal_mode_pressed.bind(str(mode[0])))
+		row.add_child(button)
 
 ## BHworks account line in the online panel. Online rooms need a logged-in account with the game_access permission
 ## (checked by the relay); the relay shows the account name to the other players.
@@ -2828,6 +3152,17 @@ func _online_join_dialog(watch: bool) -> void:
 		_navigate("battle")
 	, true)
 
+## Anti-aliasing of the whole window (2D and 3D multisampling), on unless the player turned it off in 设置 → 画面.
+## Phones use 2x, which smooths edges at a lower cost; the 3D battle stage sets its own level from the quality.
+func _antialiasing_enabled() -> bool:
+	var config:=ConfigFile.new();config.load("user://visuals.cfg")
+	return bool(config.get_value("graphics","antialiasing",true))
+
+func _apply_antialiasing() -> void:
+	var level:=(Viewport.MSAA_2X if mobile else Viewport.MSAA_4X) if _antialiasing_enabled() else Viewport.MSAA_DISABLED
+	get_window().msaa_2d=level
+	get_window().msaa_3d=level
+
 func _can_begin_match() -> bool:
 	if match_controller.mode != "menu":
 		_notify("已有一场对局或房间，请先返回当前战局并退出。")
@@ -2966,7 +3301,10 @@ func _settings() -> void:
 	var body:=_vbox(scroll,20);body.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	match settings_tab:
 		"display":
+			var home_scene:=_panel(body);_label(home_scene,"主界面场景",24)
+			_home_scene_picker(home_scene)
 			var panel:=_panel(body);_label(panel,"战场场景",24)
+			_text(panel,"对战时使用的 3D 场景。主界面选了 3D 场景时，两边保持一致。",13,MUTED)
 			var options:=_hbox(panel,14)
 			for entry in BattleSceneCatalog.entries():
 				var tile:=_panel(options);tile.size_flags_horizontal=Control.SIZE_EXPAND_FILL
@@ -2989,19 +3327,21 @@ func _settings() -> void:
 				if is_instance_valid(battle_view): battle_view.refresh_characters()
 			)
 			character.add_child(hq_toggle)
-			var live2d_row:=_hbox(character,14)
-			_label(live2d_row,"Live2D 动画",15);_spacer(live2d_row)
-			var keys:=CharacterCatalog.LIVE2D_QUALITY.keys()
-			var live2d:=_option(live2d_row,["流畅 · 每帧更新","均衡 · 推荐","省电 · 更低更新率"],maxi(0,keys.find(CharacterCatalog.live2d_quality())))
-			live2d.name="Character_live2d"
-			live2d.item_selected.connect(func(index):
-				CharacterCatalog.set_live2d_quality(keys[index])
-				for figure in find_children("*","CommanderFigure",true,false): figure.apply_quality())
 			_text(character,"角色显示在主界面和对局中的总部格里，只改变形象，不影响规则。关闭后总部格恢复为总部卡样式（名称、卡面和血量），胜负特写不受影响。",13,MUTED)
 			var graphics:=_panel(body);_label(graphics,"画质",24)
 			var quality:=_option(graphics,["轻量 · 降低阴影和渲染开销","均衡 · 推荐","高 · 更平滑的边缘"],maxi(0,["low","balanced","high"].find(BattleSceneCatalog.quality)))
 			quality.item_selected.connect(func(index):BattleSceneCatalog.choose(BattleSceneCatalog.selected(),["low","balanced","high"][index]);menu_backdrop.refresh_scene())
-			_text(graphics,"场景和画质仅影响本机画面。",13,MUTED)
+			var smoothing:=CheckButton.new()
+			smoothing.name="Graphics_antialiasing"
+			smoothing.text="抗锯齿（让卡牌、文字和图形边缘更平滑）"
+			smoothing.button_pressed=_antialiasing_enabled()
+			smoothing.custom_minimum_size.y=48 if mobile else 32
+			smoothing.toggled.connect(func(value):
+				var config:=ConfigFile.new();config.load("user://visuals.cfg")
+				config.set_value("graphics","antialiasing",value);config.save("user://visuals.cfg")
+				_apply_antialiasing())
+			graphics.add_child(smoothing)
+			_text(graphics,"场景和画质仅影响本机画面。抗锯齿在较旧的手机上可能略微增加耗电。",13,MUTED)
 		"audio":
 			var panel:=_panel(body);_label(panel,"声音与动效",24);_audio_controls(panel)
 			var controls:=_panel(body);_label(controls,"表情",24);_button(controls,"配置轮盘",_emote_dialog)
@@ -3026,7 +3366,9 @@ func _settings() -> void:
 			if not mobile:_button(panel,"打开本地档案目录",func():OS.shell_open(ProjectSettings.globalize_path("user://")))
 			_text(panel,"场景模型 · Kenney
 材质与环境光 · Poly Haven
-界面图标 · Lucide",14,MUTED)
+界面图标 · Lucide
+主界面场景图与音乐、登录界面音乐（明日方舟登录曲） · 《明日方舟》（鹰角网络），仅用于非盈利同人创作",14,MUTED)
+			_button(panel,"场景来源",_scene_credits)
 			_button(panel,"资源来源与许可",func():
 				var license_panel:=_modal("资源来源与许可")
 				var license_text:=_editor(license_panel,FileAccess.get_file_as_string("res://assets/vendor/THIRD_PARTY.txt"),"",420)
@@ -3129,14 +3471,17 @@ func _audio_controls(panel:VBoxContainer) -> void:
 	_spacer(credits)
 	_button(credits,"音频来源",func():
 		var info := _modal("音频来源")
-		_text(info,"音效 · Kenney\n菜单音乐 · Spring Spring — War Theme\n战斗音乐 · Cethiel — Laments of the War\nCC0 1.0",17,MUTED)
+		_text(info,"音效 · Kenney 等（CC0 1.0）",17,MUTED)
+		_text(info,"主界面场景音乐、登录界面音乐（明日方舟登录曲） · 《明日方舟》原声（鹰角网络 / 塞壬唱片-MSR），仅用于非盈利同人创作",15,MUTED)
 	)
 	_button(credits,"角色来源",func():
 		var info := _modal("角色来源")
 		for entry in CharacterCatalog.entries():
 			if not str(entry.get("credits","")).is_empty():_text(info,str(entry.credits),17,MUTED)
-		_text(info,"Live2D 由 GDCubism 绘制，使用 Live2D Cubism SDK；Cubism Core 按 Live2D Proprietary Software License 提供。",13,MUTED)
 	)
+	_button(credits,"场景来源",_scene_credits)
+	var scene_note:=_text(panel,"场景图与音乐来自《明日方舟》（鹰角网络），仅用于非盈利同人创作。",12,MUTED)
+	scene_note.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
 
 func _store_changed() -> void:
 	if is_instance_valid(emotes) and emotes.bind_store(store) and not _boot_loading: emotes.refresh()
@@ -3250,7 +3595,8 @@ func _show_json(title: String, value: Dictionary) -> void:
 func _modal(title: String, fixed_size: Vector2 = Vector2.ZERO) -> VBoxContainer:
 	_close_modal(false)
 	overlay = Control.new()
-	overlay.z_index=500
+	# Above the start-up screen while it is shown (the title screen opens the BHworks login).
+	overlay.z_index=1100 if _boot_loading else 500
 	if is_instance_valid(battle_view) and is_instance_valid(battle_view.emote_hud): battle_view.emote_hud.input_blocked=true
 	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(overlay)
@@ -3439,7 +3785,14 @@ func _startup_begin() -> void:
 	_boot_loading=true;_boot_serial+=1;_boot_done.clear();_boot_ok=true
 	if is_instance_valid(startup): remove_child(startup);startup.queue_free()
 	startup=preload("res://scripts/ui/startup_loading.gd").new();add_child(startup)
+	audio_system.begin_login()
+	startup.commander_name=str(store.account_identity.get("display_name",store.settings.get("player_name","指挥官")))
 	startup.continue_requested.connect(_startup_enter)
+	startup.account_requested.connect(_bh_login_dialog)
+	startup.settings_requested.connect(func():
+		_startup_enter()
+		settings_tab="display"
+		_navigate("settings"))
 	startup.retry_requested.connect(_startup_begin)
 	_startup_catalog(_boot_serial)
 	_startup_updates(_boot_serial)
@@ -3471,6 +3824,7 @@ func _startup_stage(key: String, text: String, ok: bool) -> void:
 
 func _startup_enter() -> void:
 	_boot_loading=false
+	audio_system.end_login()
 	if is_instance_valid(startup): remove_child(startup);startup.queue_free()
 	startup=null
 

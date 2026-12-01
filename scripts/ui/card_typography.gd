@@ -5,6 +5,17 @@ static var _weights: Dictionary = {}
 ## runtime MSDF generation of a previously unseen CJK name can stall a draw.
 ## Share the atlas across cards, captures, inspectors and rebuilt UI themes.
 static func card_font(source: Font) -> Font:
+	# The bundled variable face (ChaoUI.cjk_font): a copy of the file rasterised at 4x for cards, same weight.
+	if source is FontVariation and (source as FontVariation).base_font is FontFile:
+		var key := "var:" + str(source.get_instance_id())
+		if not _card_fonts.has(key):
+			var original: FontVariation = source
+			var file: FontFile = (original.base_font as FontFile).duplicate()
+			file.oversampling = 4.0
+			var copy := FontVariation.new(); copy.base_font = file
+			copy.variation_opentype = original.variation_opentype; copy.fallbacks = original.fallbacks
+			_card_fonts[key] = copy
+		return _card_fonts[key]
 	if not source is SystemFont or not source.multichannel_signed_distance_field: return source
 	var key := str([source.font_names,source.font_weight,source.font_italic,source.font_stretch])
 	if not _card_fonts.has(key):
@@ -18,8 +29,15 @@ static func weighted_font(source: Font, weight: float) -> FontVariation:
 	var key := str(source.get_instance_id())+":"+str(weight)
 	if not _weights.has(key):
 		var font := FontVariation.new()
-		font.base_font = source
-		font.variation_embolden = weight
+		if source is FontVariation and (source as FontVariation).base_font is FontFile:
+			# A variable face takes a real weight instead of synthetic bolding, which breaks its overlapping strokes
+			# into fragments: 0.35 -> about 500, 0.5 -> 550, 0.65 -> 600.
+			var original: FontVariation = source
+			font.base_font = original.base_font; font.fallbacks = original.fallbacks
+			font.variation_opentype = {TextServerManager.get_primary_interface().name_to_tag("weight"): int(clampf(400.0 + weight * 300.0, 400.0, 700.0))}
+		else:
+			font.base_font = source
+			font.variation_embolden = weight
 		_weights[key] = font
 	return _weights[key]
 

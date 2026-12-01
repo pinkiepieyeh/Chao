@@ -43,6 +43,44 @@ static func slab(fill:Color=SLAB,rule:Color=Color("ffffff40"),padding:=18,rule_s
 	return s
 
 ## Condensed display face for Latin titles and big numbers; CJK falls back to the default UI font.
+## Noto Sans SC (the same design as Source Han Sans / 思源黑体), bundled so every device shows the same face;
+## weight is one of its variable axis values (400 regular, 500 medium, 700 bold, 900 black).
+const CJK_PATH := "res://assets/fonts/NotoSansSC-VF.ttf"
+static var _cjk: Dictionary = {}
+static func cjk_font(weight:=400)->Font:
+	if _cjk.has(weight): return _cjk[weight]
+	var font: Font
+	if ResourceLoader.exists(CJK_PATH):
+		var base:FontFile=load(CJK_PATH)
+		# No distance fields: these variable fonts draw glyphs from overlapping strokes, which MSDF turns into specks.
+		# Text is rasterised at the size it is drawn, so scaled cards stay sharp.
+		base.multichannel_signed_distance_field=false
+		var variation:=FontVariation.new();variation.base_font=base
+		variation.variation_opentype={TextServerManager.get_primary_interface().name_to_tag("weight"):weight}
+		var system:=SystemFont.new();system.font_names=PackedStringArray(["Microsoft YaHei UI","Noto Sans CJK SC","sans-serif"])
+		variation.fallbacks=[system]
+		font=variation
+	else:
+		var system:=SystemFont.new();system.font_names=PackedStringArray(["Microsoft YaHei UI","Noto Sans CJK SC","sans-serif"]);system.font_weight=weight
+		font=system
+	_cjk[weight]=font
+	return font
+
+## Noto Serif SC (the same design as Source Han Serif / 思源宋体); menu tiles use its Heavy weight (900) for their titles,
+## as the reference menu does.
+const SERIF_PATH := "res://assets/fonts/NotoSerifSC-Heavy.ttf"
+static var _serif: Dictionary = {}
+static func serif_font(weight:=900)->Font:
+	if _serif.has(weight): return _serif[weight]
+	if not ResourceLoader.exists(SERIF_PATH): return cjk_font(weight)
+	var base:FontFile=load(SERIF_PATH)
+	base.multichannel_signed_distance_field=false
+	var variation:=FontVariation.new();variation.base_font=base
+	variation.variation_opentype={TextServerManager.get_primary_interface().name_to_tag("weight"):weight}
+	variation.fallbacks=[cjk_font(700)]
+	_serif[weight]=variation
+	return variation
+
 static func display_font(bold:=true)->Font:
 	if bold and _display!=null: return _display
 	if not bold and _display_light!=null: return _display_light
@@ -52,8 +90,7 @@ static func display_font(bold:=true)->Font:
 	font.font_weight=700 if bold else 500
 	# No distance fields here: Bahnschrift's variable outlines overlap and MSDF leaves specks inside letters.
 	font.oversampling=2.0
-	var cjk:=SystemFont.new();cjk.font_names=PackedStringArray(["Microsoft YaHei UI","Noto Sans CJK SC","sans-serif"]);cjk.font_weight=700 if bold else 400
-	font.fallbacks=[cjk]
+	font.fallbacks=[cjk_font(700 if bold else 400)]
 	if bold: _display=font
 	else: _display_light=font
 	return font
@@ -133,9 +170,7 @@ static func nav_button(b:Button,active:bool,compact:bool)->void:
 	b.set_meta("active",active)
 
 static func make_theme(mobile:bool)->Theme:
-	var t:=Theme.new();var font:=SystemFont.new();font.font_names=PackedStringArray(["Microsoft YaHei UI","Noto Sans CJK SC","sans-serif"])
-	# Cards are freely scaled and rotated; distance fields keep CJK glyphs crisp.
-	font.multichannel_signed_distance_field=true; font.msdf_size=96
+	var t:=Theme.new();var font:=cjk_font(400)
 	t.default_font=font;t.default_font_size=18 if mobile else 15
 	for cls in ["Label","Button","OptionButton","CheckButton","CheckBox","LineEdit","TextEdit"]:t.set_color("font_color",cls,TEXT)
 	for cls in ["Button","OptionButton"]:

@@ -5,7 +5,7 @@ extends Node
 ## 440 ms ease-out the reference uses) and back to centre when the pointer leaves the window. Layout keeps owning each layer's rest
 ## position: the offset applied last frame is taken off first, and a position changed by layout becomes the new rest.
 
-const EASE := 7.0
+const EASE := 11.0
 const MAX := Vector2(130, 70)
 var _layers: Array = []
 var _input := Vector2.ZERO

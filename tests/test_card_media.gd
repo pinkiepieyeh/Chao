@@ -37,10 +37,10 @@ func _run() -> void:
 	await manager.set_field_music(id)
 	check(manager._music_slot==slot,"same snapshot does not restart music")
 	await manager.set_field_music("")
-	check(manager.music_players[manager._music_slot].stream==manager.tracks.battle,"empty replacement restores battle default")
+	check(manager.music_players[manager._music_slot].stream==manager.home_music(),"empty replacement restores the home music")
 	await manager.set_field_music(id)
 	manager.set_scene("menu")
-	check(manager.field_music.is_empty() and manager.music_players[manager._music_slot].stream==manager.tracks.menu,"leaving battle clears custom music")
+	check(manager.field_music.is_empty() and manager.music_players[manager._music_slot].stream==manager.home_music(),"leaving battle clears custom music")
 	manager.preferences.effects=0
 	check(not manager.card_sound("play",{"sounds":{"play":id}},"deploy"),"effect volume zero silences custom")
 	manager.enabled=false

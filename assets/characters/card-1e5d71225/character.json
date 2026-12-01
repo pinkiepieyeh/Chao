@@ -1,0 +1,29 @@
+{
+ "name": "火焰大师",
+ "title_en": "火焰大师",
+ "credits": "火焰大师\n原画：Kuteng（卡牌「火焰大师」的卡图）\n立绘抠图：巢战制作组",
+ "portrait": "portrait.webp",
+ "portrait_framing": {
+  "home": {
+   "zoom": 0.95,
+   "focus": [
+    0.5,
+    0.46
+   ]
+  },
+  "hq": {
+   "zoom": 1.7,
+   "focus": [
+    0.5,
+    0.24
+   ]
+  },
+  "stage": {
+   "zoom": 1,
+   "focus": [
+    0.5,
+    0.45
+   ]
+  }
+ }
+}

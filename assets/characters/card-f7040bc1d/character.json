@@ -1,0 +1,29 @@
+{
+ "name": "冬日热可可",
+ "title_en": "冬日热可可",
+ "credits": "冬日热可可\n原画：pinkiepieyeh（卡牌「冬日热可可」的卡图）\n立绘抠图：巢战制作组",
+ "portrait": "portrait.webp",
+ "portrait_framing": {
+  "home": {
+   "zoom": 0.95,
+   "focus": [
+    0.5,
+    0.46
+   ]
+  },
+  "hq": {
+   "zoom": 1.7,
+   "focus": [
+    0.5,
+    0.24
+   ]
+  },
+  "stage": {
+   "zoom": 1,
+   "focus": [
+    0.5,
+    0.45
+   ]
+  }
+ }
+}

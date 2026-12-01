@@ -251,11 +251,11 @@ AI 可以通过 `scenario` 调整局面，测试条件效果：
 发布客户端：
 
 1. 提高 `scripts/client_update.gd` 的 `BASE_BUILD`、`BASE_VERSION` 和 `export_presets.cfg` 的版本号，导出 exe 和 apk。
-2. 创建标签为 `v<版本>` 的 Release，上传 `Frontline-<版本>.exe`、`Frontline-<版本>.apk` 和 `addons/gd_cubism/bin/libgd_cubism.windows.release.x86_64.dll`。
+2. 创建标签为 `v<版本>` 的 Release，上传 `Frontline-<版本>.exe` 和 `Frontline-<版本>.apk`。
 3. 签名清单，然后提交并推送 `release/client.json`：
 
    ```bash
-   node tools/publish_client.mjs --version <版本> --build <构建号> --exe build/Frontline-<版本>.exe --apk build/Frontline-<版本>.apk --live2d addons/gd_cubism/bin/libgd_cubism.windows.release.x86_64.dll --key ../update_private.pem --notes notes.md
+   node tools/publish_client.mjs --version <版本> --build <构建号> --exe build/Frontline-<版本>.exe --apk build/Frontline-<版本>.apk --key ../update_private.pem --notes notes.md
    ```
 
    要同时发布更新包时（0.19.1 起），先用基础包导出只含改动的更新包，上传到同一个 Release，再在签名时加上：
@@ -268,7 +268,7 @@ AI 可以通过 `scenario` 调整局面，测试条件效果：
 
    基础包 `base-<build>-windows.pck`、`base-<build>-android.pck` 在每次发完整安装包时用 `--export-pack` 导出，存在 `.runtime/bases`（不在仓库里）。改了 `client_update.gd`、`project.godot`、类名或 GDExtension 时不能出更新包，要提高 `BASE_BUILD` 发完整安装包并导出新的基础包。
 
-   自动更新只替换 exe。清单里写了 `--live2d` 时，0.11.1 起的 Windows 版发现 exe 旁边缺少这个 DLL（或内容不同）会提示下载，下次启动生效；更新到新版本时也会一并下载。
+   自动更新只替换 exe。0.20 起游戏不再附带 Live2D 组件（GDCubism），角色一律显示立绘；清单里不再写 `--live2d`，旧版本也就不会再提示下载那个 DLL。
 
 签名私钥是 `.runtime/update_private.pem`，不在仓库里，请离线备份。私钥丢失后，只能发布带新公钥的客户端，并让玩家手动更新一次。
 

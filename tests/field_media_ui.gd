@@ -60,7 +60,7 @@ func run() -> void:
 	view.present_snapshot(engine.view_for(0),true,"",-1)
 	await get_tree().create_timer(1.5).timeout
 	check(view.backdrop.background_id.is_empty() and view.backdrop.field_background==null,"replacement resets background")
-	check(audio.music_players[audio._music_slot].stream==audio.tracks.battle,"replacement resets music")
+	check(audio.music_players[audio._music_slot].stream==audio.home_music(),"replacement returns to the home music")
 	view.queue_free()
 	audio.queue_free()
 	await get_tree().create_timer(0.2).timeout
