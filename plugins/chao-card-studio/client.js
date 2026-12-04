@@ -7,6 +7,23 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'chao-card-studio'
     const API = '/chao-card-studio/api'
 
+    /** 生成能力请求：模型偶尔不按 JSON 返回，后端会标 retryable，这里自动再试一次。 */
+    async function requestAbilities(payload) {
+      let last = {ok: false, error: '生成失败'}
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        try {
+          const response = await fetch(API + '/abilities', {
+            method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(payload),
+          })
+          last = await response.json()
+        } catch (error) {
+          last = {ok: false, error: error.message}
+        }
+        if (last === null || typeof last !== 'object' || last.ok !== false || last.retryable !== true) return last
+      }
+      return last
+    }
+
     const TEXT = {
       zh: {
         title: '做卡工坊',
@@ -16,14 +33,23 @@ window.__ModuleLoader__.load({
         cost: '部署费用', operationCost: '行动费用',
         attack: '攻击力', health: '防御力',
         rarity: '稀有度', faction: '阵营', sin: '罪孽',
-        counterSide: '触发方', counterAction: '触发动作',
-        counterRow: '所在位置', counterClass: '单位种类', counterUnitAction: '单位动作',
-        counterAttackTarget: '攻击对象',
-        counterHint: '组合出反制插入结算的时机。',
+        counterTriggers: '触发时机（可多选）',
+        counterMultiHint: '0.20 起一张反制可以选多个触发时机（1–8 个）；「单位/指令/反制/场地」类不分敌我，用下面的触发方筛选。',
+        counterGroupUnit: '单位相关', counterGroupOrder: '指令相关', counterGroupCounter: '反制相关', counterGroupField: '场地相关',
+        counterPick: '选择触发时机', counterGroupOther: '其他（敌方专用）',
+        counterCategory: '类别', counterEvent: '具体效果',
+        counterAddTrigger: '＋ 添加触发方式',
+        counterShorts: {
+          unit_deployed: '部署时', unit_entered_hand: '加入手卡时', unit_moved: '移动', unit_attacks: '攻击时', unit_attacked: '被攻击时',
+          unit_attack_changed: '攻击力变化', unit_died: '死亡', unit_ability_triggered: '效果发动', unit_liberated: '解放', unit_retreated: '撤退',
+          order_played: '使用时', order_entered_hand: '加入手卡',
+          counter_placed: '放置时', counter_entered_hand: '加入手卡',
+          field_played: '放置时', field_entered_hand: '加入手卡', field_ability_triggered: '场地效果发动时',
+        },
         counterMaps: label => `提交为「${label}」`,
-        counterUnsupported: '这个组合还没有对应的反制触发值。游戏 0.7.0 支持：敌方部署单位 / 敌方使用指令 / 敌方单位攻击 / 敌方攻击总部 / 敌方单位主动攻击或移动 / 敌方单位移动到前线 / 敌方单位能力结算 / 单位攻击力变化。请调整触发方、触发动作或触发对象。',
-        counterFilterHint: '位置 / 单位种类 / 单位动作会写进触发说明；「单位攻击力变化」的阵营、位置、方向会写进卡牌的 counter_filter。',
-        counterFilterSide: '变化单位', counterFilterRow: '变化位置', counterFilterDirection: '变化方向',
+        counterUnsupported: '请至少选择一个触发时机。',
+        counterFilterHint: '触发方和阵线会写进卡牌的 counter_filter；攻击力变化还能筛变化方向。',
+        counterFilterSide: '触发方', counterFilterRow: '所在阵线', counterFilterDirection: '变化方向',
         flavor: '风味文本', displayText: '卡面文本（可选）',
         keywords: '词条', builtin: '内置', custom: '自定义', keywordStack: '层数',
         abilities: '能力描述',
@@ -38,10 +64,24 @@ window.__ModuleLoader__.load({
         open: '打开 PR', needName: '请填写卡牌名称。', needAuthor: '请填写署名（1–64 字）。',
         needAbility: '先写下能力描述。',
         keywordHint: '选中即引用已登记版本，参数保持默认。',
+        liberationTitle: '待解放：触发与解放后', liberationHint: '「待解放」是可配置词条：选触发方式（条件满足时 / 己方反制结算后 / 任意一方反制结算后），再选解放后变成哪张衍生卡（衍生卡自己定义解放后的数值与能力）。',
+        liberationMode: '触发方式', liberationModeCondition: '条件满足时',
+        liberationModeOwnCounter: '己方反制结算后', liberationModeAnyCounter: '任意一方反制结算后',
+        liberationPremise: '触发前提（JSON）', liberationForm: '解放后变成', liberationNone: '（未选择衍生卡）',
+        liberationNeedDerived: '先在「衍生卡」区打开开关并添加解放后的形态，这里才能选。',
+        valueLabel: '估值（文档价）', valueClose: '与基准线接近。', valueNoKeywords: '无计价词条。',
+        valueOver: n => `超出约 ${n} 费，建议降价或减身材。`, valueUnder: n => `低于基准约 ${n} 费。`,
+        valueHint: '文档价是上限参考；拟合价（卡池现状）更宽松。',
         none: '（不选）', loading: '正在读取阵营与词条…',
         sectionBasic: '基本信息', sectionStats: '数值', sectionText: '文本', sectionKeywords: '词条', sectionAbilities: '能力',
         generatedDetails: '查看生成的规则 JSON',
         clarifyTitle: '模型想问清楚', clarifyHint: '生成能力时，描述含糊或现有机制做不到，模型会先向你追问，回答后继续生成。',
+        qaTitle: '机制问答', qaHint: '点「生成能力」后，模型对效果有疑问会在这里提问；回答后继续生成，结果会写回左侧表单。',
+        qaGenerating: '正在生成…', qaGenerated: '生成完成。', qaEmpty: '暂时没有问题。',
+        qaIdlePlaceholder: '点「生成能力」后，模型有问题会在这里问你…',
+        qaSend: '发送', qaClear: '清空对话', qaAsk: '模型在等你回答',
+        qaChatPlaceholder: '问机制、判断能不能实现，或描述效果…',
+        qaApplied: '已生成并写回左侧表单。',
         clarifyPlaceholder: '写清楚你希望的效果，或希望怎么折中…', clarifySend: '回答并继续', clarifyCancel: '先不回答',
         clarifyRounds: count => `已经追问并回答 ${count} 轮`,
         derived: '衍生卡', derivedOn: count => `已开启（${count} 张）`, derivedOff: '关闭',
@@ -51,6 +91,8 @@ window.__ModuleLoader__.load({
         derivedSearchPlaceholder: '输入卡名搜索现有卡…', derivedSearch: '搜索', derivedSearching: '搜索中…',
         derivedUse: '用这张卡', derivedSearchEmpty: '没有匹配的卡。', derivedSearchHint: '搜索卡库里的现有卡，命中就直接作为衍生卡，不用再写。',
         derivedCopied: name => `复制自《${name}》`, derivedNoDeck: '不可加入卡组',
+        derivedLinks: '关联衍生卡（可互相引用）', derivedLinksHint: '点「获得」把另一张衍生卡加入手牌，点「变成」让这张卡变成它；生成能力时也会把同卡组所有 token_id 一起告诉模型。',
+        derivedObtain: '获得此卡', derivedBecome: '变成此卡',
         derivedNoDeckHint: '打开后这张衍生卡不能加入卡组（默认打开）。',
         derivedName: '名称', derivedKind: '类型', derivedCost: '费用', derivedOperation: '行动费用',
         derivedAttack: '攻击力', derivedDefense: '防御力', derivedKeywords: '词条',
@@ -64,6 +106,8 @@ window.__ModuleLoader__.load({
         updateFailed: '更新失败', updateDevHint: '本机目录链接安装，更新请覆盖目录或 git pull',
         updateExternal: '外部安装，只能手动更新', updateReady: '可更新', updateNoAsset: '这个版本没有安装包',
         updateDoneReload: '更新完成，面板会重新加载',
+        catalogRefresh: '卡库更新', catalogRefreshing: '卡库更新中…',
+        catalogRefreshHint: '立刻从 GitHub 拉最新卡库并刷新本机缓存（大约几十秒）。',
         autoPublish: '提交后自动合并并发布（新卡和改卡都适用）', autoPublishHint: '创建 PR → 等 GitHub 校验通过 → 自动合并 → 写进卡库推给所有玩家；制作新卡和修改老卡都适用（需要仓库写权限）。',
         published: '已合并并发布给所有玩家', publishedDirect: '已直接入库，玩家下次启动即可看到', publishVersion: version => `卡库 v${version}`,
         publishFailed: '已创建 PR，但自动发布没完成',
@@ -75,6 +119,7 @@ window.__ModuleLoader__.load({
         packEdit: '修改', packEditing: name => `正在修改卡包里的《${name}》，改完点「保存到卡包」。`,
         packSaveEdit: '保存到卡包', packCancelEdit: '取消修改', packUpdated: name => `已更新卡包里的《${name}》`,
         packSubmit: '提交卡包 PR', packSubmitting: '提交中…', packFull: '卡包已经满了（20 张）。',
+        packCleared: '已提交，卡包已清空',
         packNeedName: '先给卡包起个名字。', packNeedAuthor: '先填写署名。',
         packAdded: name => `已加入卡包：${name}`,
         packPr: count => `已提交 ${count} 张卡的卡包 PR`,
@@ -90,9 +135,19 @@ window.__ModuleLoader__.load({
         cost: 'Deploy cost', operationCost: 'Action cost',
         attack: 'Attack', health: 'Defense',
         rarity: 'Rarity', faction: 'Faction', sin: 'Sin',
-        counterSide: 'Side', counterAction: 'Action',
-        counterRow: 'Row', counterClass: 'Unit class', counterUnitAction: 'Unit action',
-        counterAttackTarget: 'Attack target',
+        counterTriggers: 'Triggers (multi-select)',
+        counterMultiHint: 'Pick 1–8 triggers; side-free events use the trigger-side filter below.',
+        counterGroupUnit: 'Unit', counterGroupOrder: 'Order', counterGroupCounter: 'Counter', counterGroupField: 'Field',
+        counterPick: 'Pick a trigger', counterGroupOther: 'Other (enemy only)',
+        counterCategory: 'Category', counterEvent: 'Event',
+        counterAddTrigger: '+ Add trigger',
+        counterShorts: {
+          unit_deployed: 'deployed', unit_entered_hand: 'added to hand', unit_moved: 'moved', unit_attacks: 'attacks', unit_attacked: 'attacked',
+          unit_attack_changed: 'attack changed', unit_died: 'died', unit_ability_triggered: 'ability resolved', unit_liberated: 'liberated', unit_retreated: 'retreated',
+          order_played: 'played', order_entered_hand: 'added to hand',
+          counter_placed: 'placed', counter_entered_hand: 'added to hand',
+          field_played: 'placed', field_entered_hand: 'added to hand', field_ability_triggered: 'field ability resolved',
+        },
         counterHint: 'Compose when the counter resolves.',
         counterMaps: label => `Submits as "${label}"`,
         counterUnsupported: 'No trigger value matches this combination. Game 0.7.0 supports: enemy unit deployed / enemy order played / enemy unit attacked / enemy HQ attacked / enemy unit acted / enemy unit moved to front / enemy unit ability triggered / unit attack changed.',
@@ -112,10 +167,24 @@ window.__ModuleLoader__.load({
         open: 'Open PR', needName: 'Card name is required.', needAuthor: 'Author must be 1–64 characters.',
         needAbility: 'Describe the ability first.',
         keywordHint: 'Registered versions are attached automatically.',
+        liberationTitle: 'Liberation: trigger and form', liberationHint: 'The 待解放 keyword is configurable: pick the trigger (condition met / after your counter resolves / after any counter resolves) and the derived card it becomes.',
+        liberationMode: 'Trigger', liberationModeCondition: 'When a condition is met',
+        liberationModeOwnCounter: 'After your counter resolves', liberationModeAnyCounter: 'After any counter resolves',
+        liberationPremise: 'Trigger premise (JSON)', liberationForm: 'Liberates into', liberationNone: '(no derived card chosen)',
+        liberationNeedDerived: 'Turn on the derived-cards section and add the liberated form first.',
+        valueLabel: 'Value (doc pricing)', valueClose: 'Close to the baseline.', valueNoKeywords: 'No priced keywords.',
+        valueOver: n => `About ${n} cost over budget; lower the cost or stats.`, valueUnder: n => `About ${n} cost below the baseline.`,
+        valueHint: 'Doc pricing is the upper bound; the fitted pool average is looser.',
         none: '(none)', loading: 'Loading factions and keywords…',
         sectionBasic: 'Basics', sectionStats: 'Stats', sectionText: 'Text', sectionKeywords: 'Keywords', sectionAbilities: 'Abilities',
         generatedDetails: 'Show generated rules JSON',
         clarifyTitle: 'Needs your input', clarifyHint: 'When the description is ambiguous or the engine cannot express it, the model asks you first.',
+        qaTitle: 'Mechanics Q&A', qaHint: 'When you generate abilities, the model asks follow-up questions here; answers continue generation and write back to the form.',
+        qaGenerating: 'Generating…', qaGenerated: 'Generation finished.', qaEmpty: 'No questions right now.',
+        qaIdlePlaceholder: 'After you generate, the model asks here…',
+        qaSend: 'Send', qaClear: 'Clear chat', qaAsk: 'Waiting for your answer',
+        qaChatPlaceholder: 'Ask about mechanics, feasibility, or describe an effect…',
+        qaApplied: 'Generated and written back to the form.',
         clarifyPlaceholder: 'Describe what you want, or how to approximate…', clarifySend: 'Answer and continue', clarifyCancel: 'Skip',
         clarifyRounds: count => `${count} round(s) answered`,
         derived: 'Derived cards', derivedOn: count => `On (${count})`, derivedOff: 'Off',
@@ -125,6 +194,8 @@ window.__ModuleLoader__.load({
         derivedSearchPlaceholder: 'Search existing cards by name…', derivedSearch: 'Search', derivedSearching: 'Searching…',
         derivedUse: 'Use this card', derivedSearchEmpty: 'No match.', derivedSearchHint: 'Search the card library; a match becomes the derived card as-is.',
         derivedCopied: name => `Copied from "${name}"`, derivedNoDeck: 'Cannot join a deck',
+        derivedLinks: 'Related derived cards (can reference each other)', derivedLinksHint: 'Use Obtain to add another derived card to your hand, or Become to transform this card into it; the generation context includes every token_id of the card.',
+        derivedObtain: 'Obtain', derivedBecome: 'Become',
         derivedNoDeckHint: 'When on, this derived card cannot be added to a deck (default on).',
         derivedName: 'Name', derivedKind: 'Kind', derivedCost: 'Cost', derivedOperation: 'Action cost',
         derivedAttack: 'Attack', derivedDefense: 'Defense', derivedKeywords: 'Keywords',
@@ -138,6 +209,8 @@ window.__ModuleLoader__.load({
         updateFailed: 'Update failed', updateDevHint: 'Linked dev install; overwrite the folder or git pull',
         updateExternal: 'External install; update manually', updateReady: 'Update available', updateNoAsset: 'No package in this release',
         updateDoneReload: 'Updated; the panel reloads itself',
+        catalogRefresh: 'Sync catalog', catalogRefreshing: 'Syncing…',
+        catalogRefreshHint: 'Fetch the latest catalog from GitHub now and refresh the local cache (takes a few seconds)',
         autoPublish: 'Auto-merge and publish after submit (new and edits)', autoPublishHint: 'Open a PR, wait for CI, merge it, then write the card into the catalog and push to all players; applies to new cards and edits (needs repository write access).',
         published: 'Merged and published to all players', publishedDirect: 'Published directly; players see it on the next launch', publishVersion: version => `catalog v${version}`,
         publishFailed: 'PR created, but auto-publish did not finish',
@@ -149,6 +222,7 @@ window.__ModuleLoader__.load({
         packEdit: 'Edit', packEditing: name => `Editing "${name}" in the pack; click "Save to pack" when done.`,
         packSaveEdit: 'Save to pack', packCancelEdit: 'Cancel edit', packUpdated: name => `Updated "${name}" in the pack`,
         packSubmit: 'Submit pack PR', packSubmitting: 'Submitting…', packFull: 'The pack is full (20 cards).',
+        packCleared: 'Submitted; the pack has been cleared',
         packNeedName: 'Name the pack first.', packNeedAuthor: 'Fill in the author first.',
         packAdded: name => `Added to pack: ${name}`,
         packPr: count => `Submitted a pack PR with ${count} card(s)`,
@@ -163,140 +237,265 @@ window.__ModuleLoader__.load({
     ]
     const RARITIES = [['standard', '普通'], ['limited', '受限'], ['special', '特殊'], ['elite', '精英']]
     const CLASSES = [['infantry', '步兵'], ['tank', '坦克'], ['artillery', '炮兵'], ['fighter', '战斗机'], ['bomber', '轰炸机']]
-    const SINS = [['', '无罪孽'], ['wrath', '暴怒'], ['lust', '色欲'], ['sloth', '怠惰'], ['gluttony', '暴食'], ['gloom', '忧郁'], ['pride', '傲慢'], ['envy', '嫉妒']]
-    // 反制的触发方式由几部分组成，最后折算成卡牌的 counter_trigger。
-    // 0.7.0 起游戏数据支持 8 个值（见 COUNTER_SUPPORTED），组合不上的会给出提示。
-    const COUNTER_SIDES = [['enemy', '敌方'], ['ally', '我方']]
-    const COUNTER_ACTIONS = [
-      ['deploy_unit', '部署单位'], ['use_unit', '使用单位'],
-      ['play_order', '使用指令'], ['place_counter', '放置反制'],
-      ['attack_changed', '单位攻击力变化'],
-    ]
-    const COUNTER_ROWS = [['any', '任意'], ['front', '前线'], ['support', '支援阵线']]
-    const COUNTER_CLASSES = [
-      ['any', '任意'], ['infantry', '步兵'], ['tank', '坦克'], ['artillery', '炮兵'],
-      ['fighter', '战斗机'], ['bomber', '轰炸机'],
-    ]
-    const COUNTER_UNIT_ACTIONS = [
-      ['any', '任意'], ['attack', '攻击'], ['act', '行动（攻击或移动）'],
-      ['move', '移动到前线'], ['ability', '能力结算'],
-    ]
-    const COUNTER_ATTACK_TARGETS = [['unit', '单位'], ['hq', '总部'], ['any', '任意']]
-    // unit_attack_changed 专用的过滤条件，对应卡牌的 counter_filter。
-    const COUNTER_FILTER_SIDES = [['any', '任意一方'], ['own', '己方'], ['enemy', '敌方']]
-    const COUNTER_FILTER_DIRECTIONS = [['any', '任意'], ['up', '上升'], ['down', '下降']]
-    const COUNTER_SUPPORTED = [
-      ['enemy_unit_deployed', '敌方部署单位'],
-      ['enemy_order_played', '敌方使用指令'],
-      ['enemy_unit_attacked', '敌方单位攻击'],
-      ['enemy_hq_attacked', '敌方攻击总部'],
-      ['enemy_unit_acted', '敌方单位主动攻击或移动'],
-      ['enemy_unit_moved_to_front', '敌方单位移动到前线'],
-      ['enemy_unit_ability_triggered', '敌方单位能力结算'],
-      ['unit_attack_changed', '单位攻击力变化'],
-    ]
 
-    /** 把触发方的几段选择折算成游戏认识的 counter_trigger，组合不支持时返回 null。 */
-    function counterTriggerOf(form) {
-      if (form.kind !== 'counter') return null
-      const {counterSide, counterAction, counterUnitAction, counterAttackTarget} = form
-      // 攻击力变化可以是任意一方的单位，用 counter_filter 再筛。
-      if (counterAction === 'attack_changed') return 'unit_attack_changed'
-      if (counterSide !== 'enemy') return null
-      if (counterAction === 'deploy_unit') return 'enemy_unit_deployed'
-      if (counterAction === 'play_order') return 'enemy_order_played'
-      if (counterAction === 'use_unit') {
-        if (counterUnitAction === 'attack') {
-          if (counterAttackTarget === 'hq') return 'enemy_hq_attacked'
-          if (counterAttackTarget === 'unit') return 'enemy_unit_attacked'
-          // 「任意」现在没法同时表达打单位和打总部。
-          return null
-        }
-        if (counterUnitAction === 'act') return 'enemy_unit_acted'
-        if (counterUnitAction === 'move') return 'enemy_unit_moved_to_front'
-        if (counterUnitAction === 'ability') return 'enemy_unit_ability_triggered'
-      }
-      return null
+    // 卡牌估值：数据来自《巢战词条计价函数手册》和《巢战价值模型（拟合版）》。
+    // 文档价按兵种和费用档给基准线与词条单价，作为新卡的「上限」参考。
+    const VALUE_KEYWORD_PRICE = {
+      infantry: {'1-3': [1.0, 0.67], '4-6': [0.6, 0.5], '7+': [0.5, 0.5]},
+      tank: {'1-3': [0.33, 0.25], '4-6': [0.38, 0.3], '7+': [0.33, 0.29]},
+      fighter: {'1-3': [1.0, 0.67], '4-6': [0.63, 0.5], '7+': [0.43, 0.43]},
+      bomber: {'1-3': [1.0, 0.5], '4-6': [0.5, 0.4], '7+': [0.29, 0.25]},
+    }
+    const VALUE_KEYWORD_BASE = {
+      infantry: {'1-3': 2, '4-6': 3, '7+': 4},
+      tank: {'1-3': 1, '4-6': 1.5, '7+': 2},
+      fighter: {'1-3': 2, '4-6': 2.5, '7+': 3},
+      bomber: {'1-3': 2, '4-6': 2, '7+': 2},
+    }
+    const VALUE_BASELINE = {
+      infantry: [5, 7, 9, 11, 13, 15, 17, 19],
+      tank: [5, 6, 7, 8, 9, 10, 11, 12],
+      fighter: [4, 5, 7, 8, 9, 10, 12, 13],
+      bomber: [4, 6, 6, 8, 9, 11, 14, 16],
+    }
+    const VALUE_KEYWORD_KINDS = {
+      'core.blitz': 'attack', 'core.ambush': 'attack', 'core.shock': 'attack',
+      'core.salvage': 'salvage',
+      'core.guard': 'defense', 'standard.heavy_armor': 'heavy',
+      'core.smokescreen': 'fixed', 'core.immune': 'fixed', 'core.mobilize': 'fixed',
+      'core.alpine': 'fixed', 'core.fury': 'fixed', 'core.poisonous': 'fixed',
+      'core.untargetable': 'fixed', 'core.order_untargetable': 'fixed',
     }
 
-    /** 攻击力变化反制的过滤条件；三项都是「任意」时不写这个字段。 */
+    /** 估算一张单位卡按文档价的「攻+防」基准、词条价与超出点数。 */
+    function estimateCard(form, keywordNameById) {
+      if (form.kind !== 'unit') return null
+      const cost = Math.round(num(form.cost))
+      if (!Number.isFinite(cost) || cost < 1 || cost > 8) return null
+      const isArtillery = form.unitClass === 'artillery'
+      const cls = isArtillery ? 'tank' : form.unitClass
+      if (VALUE_BASELINE[cls] === undefined) return null
+      const scale = isArtillery ? 0.9 : 1
+      const tier = cost <= 3 ? '1-3' : cost <= 6 ? '4-6' : '7+'
+      const attack = num(form.attack)
+      const health = num(form.health)
+      const [attackPrice, defensePrice] = VALUE_KEYWORD_PRICE[cls][tier]
+      const keywordBase = VALUE_KEYWORD_BASE[cls][tier] * scale
+      let keywordTotal = 0
+      const parts = []
+      for (const id of form.keywords) {
+        const kind = VALUE_KEYWORD_KINDS[id]
+        let price = 0
+        if (kind === 'attack') price = attackPrice * attack
+        else if (kind === 'salvage') price = 0.4 * attackPrice * attack
+        else if (kind === 'defense') price = defensePrice * health
+        else if (kind === 'heavy') {
+          const stacks = Number(form.keywordParams?.[id]?.x ?? 1)
+          price = defensePrice * health * (Number.isFinite(stacks) ? stacks : 1)
+        } else if (kind === 'fixed') price = keywordBase
+        else continue
+        price *= scale
+        if (price > 0) {
+          keywordTotal += price
+          parts.push(`${keywordNameById?.[id] ?? id} +${price.toFixed(1)}`)
+        }
+      }
+      let abilityGroups = 0
+      let hasPremise = false
+      try {
+        const parsed = JSON.parse(form.abilities === '' ? '[]' : form.abilities)
+        if (Array.isArray(parsed)) {
+          abilityGroups = parsed.length
+          hasPremise = parsed.some(group => group !== null && typeof group === 'object' && group.premise !== undefined)
+        }
+      } catch {
+        abilityGroups = 0
+      }
+      let targetRestricted = false
+      try {
+        const target = JSON.parse(form.playTarget === '' ? 'null' : form.playTarget)
+        targetRestricted = target !== null && typeof target === 'object'
+      } catch {
+        targetRestricted = false
+      }
+      // 词条和能力都是「价值」：攻+防 + 词条价 + 能力价，再和基准线比。
+      // 拟合表里能力每条约占 0.35 点身材、目标受限再占 0.90 点，所以前者加回价值、后者扣价值。
+      const modifiers = 0.35 * abilityGroups + (hasPremise ? 0.05 : 0) + (targetRestricted ? -0.9 : 0)
+      const baseline = VALUE_BASELINE[cls][cost - 1]
+      const body = attack + health
+      const value = body + keywordTotal + modifiers
+      return {
+        body,
+        baseline,
+        keywordTotal,
+        parts,
+        abilityGroups,
+        modifiers,
+        value,
+        over: value - baseline,
+      }
+    }
+    const SINS = [['', '无罪孽'], ['wrath', '暴怒'], ['lust', '色欲'], ['sloth', '怠惰'], ['gluttony', '暴食'], ['gloom', '忧郁'], ['pride', '傲慢'], ['envy', '嫉妒']]
+    // 反制的触发时机：0.20 起 counter_trigger 可以是单个值，也可以是 1–8 个值的数组（#137）；
+    // 另外新增了 15 个「不分敌我」的事件（#193），用 counter_filter 里的 side / row 再筛。
+    const COUNTER_TRIGGERS = [
+      // 敌方专用（自带「对方」）
+      ['enemy_unit_deployed', '对方部署单位后', 'enemy'],
+      ['enemy_order_played', '对方打出指令时', 'enemy'],
+      ['enemy_hq_attacked', '对方攻击己方总部时', 'enemy'],
+      ['enemy_unit_attacked', '对方单位攻击后', 'enemy'],
+      ['enemy_unit_acted', '对方单位主动行动后', 'enemy'],
+      ['enemy_unit_moved_to_front', '对方单位主动移动到前线后', 'enemy'],
+      ['enemy_unit_ability_triggered', '对方单位能力结算后', 'enemy'],
+      // 不分敌我（侧由下面的「触发方」筛选）
+      ['unit_deployed', '单位部署后', 'side'],
+      ['unit_entered_hand', '单位卡加入手牌后', 'side'],
+      ['unit_moved', '单位移动后', 'side'],
+      ['unit_attacks', '单位发起攻击时', 'side'],
+      ['unit_attacked', '单位被攻击时', 'side'],
+      ['unit_died', '单位阵亡后', 'side'],
+      ['unit_ability_triggered', '单位能力结算后', 'side'],
+      ['unit_liberated', '单位解放后', 'side'],
+      ['unit_retreated', '单位撤退后', 'side'],
+      ['order_played', '指令打出时', 'side'],
+      ['order_entered_hand', '指令卡加入手牌后', 'side'],
+      ['counter_placed', '反制伏置后', 'side'],
+      ['counter_entered_hand', '反制卡加入手牌后', 'side'],
+      ['field_played', '场地放置后', 'side'],
+      ['field_entered_hand', '场地卡加入手牌后', 'side'],
+      ['field_ability_triggered', '场地效果结算后', 'side'],
+      // 攻击力变化（方向可筛）
+      ['unit_attack_changed', '单位攻击力变化时', 'attack'],
+    ]
+    const COUNTER_SIDE_FREE = COUNTER_TRIGGERS.filter(entry => entry[2] === 'side').map(entry => entry[0])
+    // 能按阵线筛的：场上单位的事件（不含「加入手牌」），攻击力变化也算。
+    const COUNTER_ROW_FREE = COUNTER_SIDE_FREE.filter(value => value.startsWith('unit_') && value !== 'unit_entered_hand')
+    const COUNTER_TRIGGER_LABEL = new Map(COUNTER_TRIGGERS.map(entry => [entry[0], entry[1]]))
+    // 面板里的分组（按作者的习惯排：单位 / 指令 / 反制 / 场地）。
+    const COUNTER_GROUPS = [
+      {kind: 'unit', triggers: ['unit_deployed', 'unit_entered_hand', 'unit_moved', 'unit_attacks', 'unit_attacked', 'unit_attack_changed', 'unit_died', 'unit_ability_triggered', 'unit_liberated', 'unit_retreated']},
+      {kind: 'order', triggers: ['order_played', 'order_entered_hand']},
+      {kind: 'counter', triggers: ['counter_placed', 'counter_entered_hand']},
+      {kind: 'field', triggers: ['field_played', 'field_entered_hand', 'field_ability_triggered']},
+    ]
+    // 加号键里的「其他触发方式」：未经分组的事件（旧的敌方专用等）。
+    const COUNTER_EXTRA = COUNTER_TRIGGERS.filter(entry => !COUNTER_GROUPS.some(group => group.triggers.includes(entry[0])))
+
+    // 引导式选择：触发方 → 类别 → 具体效果。
+    const COUNTER_CATEGORIES = [
+      {kind: 'unit', label: '单位'},
+      {kind: 'order', label: '指令'},
+      {kind: 'counter', label: '反制'},
+      {kind: 'field', label: '场地'},
+    ]
+    const COUNTER_CATEGORY_EVENTS = {
+      unit: ['unit_deployed', 'unit_entered_hand', 'unit_moved', 'unit_attacks', 'unit_attacked', 'unit_attack_changed', 'unit_died', 'unit_ability_triggered', 'unit_liberated', 'unit_retreated'],
+      order: ['order_played', 'order_entered_hand'],
+      counter: ['counter_placed', 'counter_entered_hand'],
+      field: ['field_played', 'field_entered_hand', 'field_ability_triggered'],
+    }
+    // 旧的「敌方专用」事件换算成不分敌我的事件（触发方补敌方）。
+    const COUNTER_ENEMY_TO_EVENT = {
+      enemy_unit_deployed: 'unit_deployed',
+      enemy_order_played: 'order_played',
+      enemy_hq_attacked: 'unit_attacked',
+      enemy_unit_attacked: 'unit_attacked',
+      enemy_unit_acted: 'unit_attacks',
+      enemy_unit_moved_to_front: 'unit_moved',
+      enemy_unit_ability_triggered: 'unit_ability_triggered',
+    }
+    function migrateCounterTriggers(triggers, filterSide) {
+      const list = Array.isArray(triggers) ? triggers : triggers == null ? [] : [triggers]
+      const hadEnemy = list.some(value => COUNTER_ENEMY_TO_EVENT[value] !== undefined)
+      return {
+        triggers: [...new Set(list.map(value => COUNTER_ENEMY_TO_EVENT[value] ?? value))]
+          .filter(value => COUNTER_TRIGGER_LABEL.has(value)),
+        side: filterSide ?? (hadEnemy ? 'enemy' : 'any'),
+      }
+    }
+    const COUNTER_FILTER_SIDES = [['any', '任意一方'], ['own', '己方'], ['enemy', '敌方']]
+    const COUNTER_FILTER_ROWS = [['any', '任意'], ['front', '前线'], ['support', '后援线']]
+    const COUNTER_FILTER_DIRECTIONS = [['any', '任意'], ['up', '上升'], ['down', '下降']]
+
+    function counterSelectedOf(form) {
+      return Array.isArray(form.counterTriggers)
+        ? form.counterTriggers.filter(value => COUNTER_TRIGGER_LABEL.has(value))
+        : []
+    }
+
+    /** 折算成游戏认识的 counter_trigger：一个值是字符串，多个值是数组；一个都没选返回 null。 */
+    function counterTriggerOf(form) {
+      if (form.kind !== 'counter') return null
+      const unique = [...new Set(counterSelectedOf(form))].slice(0, 8)
+      if (unique.length === 0) return null
+      return unique.length === 1 ? unique[0] : unique
+    }
+
+    /** 反制过滤条件：只对「攻击力变化」或「不分敌我」的触发有用；不适用时返回 null。 */
     function counterFilterOf(form) {
+      const triggers = counterSelectedOf(form)
+      if (!triggers.some(value => value === 'unit_attack_changed' || COUNTER_SIDE_FREE.includes(value))) return null
       const filter = {}
       if (form.counterFilterSide !== 'any') filter.side = form.counterFilterSide
-      if (form.counterFilterRow !== 'any') filter.row = form.counterFilterRow
-      if (form.counterFilterDirection !== 'any') filter.direction = form.counterFilterDirection
+      const rowAllowed = triggers.some(value => value === 'unit_attack_changed' || COUNTER_ROW_FREE.includes(value))
+      if (form.counterFilterRow !== 'any' && rowAllowed) filter.row = form.counterFilterRow
+      if (form.counterFilterDirection !== 'any' && triggers.includes('unit_attack_changed')) filter.direction = form.counterFilterDirection
       return Object.keys(filter).length > 0 ? filter : null
     }
 
-    /** 旧草稿里只存了一个 counterTrigger，读回来时还原成几段选择。 */
-    function legacyCounterParts(trigger) {
-      if (trigger === 'enemy_order_played') return {counterAction: 'play_order'}
-      if (trigger === 'enemy_unit_attacked') return {counterAction: 'use_unit', counterUnitAction: 'attack', counterAttackTarget: 'unit'}
-      if (trigger === 'enemy_hq_attacked') return {counterAction: 'use_unit', counterUnitAction: 'attack', counterAttackTarget: 'hq'}
-      if (trigger === 'enemy_unit_acted') return {counterAction: 'use_unit', counterUnitAction: 'act'}
-      if (trigger === 'enemy_unit_moved_to_front') return {counterAction: 'use_unit', counterUnitAction: 'move'}
-      if (trigger === 'enemy_unit_ability_triggered') return {counterAction: 'use_unit', counterUnitAction: 'ability'}
-      if (trigger === 'unit_attack_changed') return {counterAction: 'attack_changed'}
-      return {counterAction: 'deploy_unit'}
-    }
-
-    /** 前几版草稿的字段换成现在的几段选择。 */
+    /** 旧草稿里的「触发方 + 触发动作 + …」换成触发时机列表。 */
     function migrateCounterDraft(draft) {
+      if (Array.isArray(draft.counterTriggers)) return {}
       const action = draft.counterAction
-      if (action === 'unit_action') {
-        return {
-          counterAction: 'use_unit', counterUnitAction: 'attack',
-          counterAttackTarget: draft.counterTarget === 'hq' ? 'hq' : 'unit',
-        }
+      let trigger = null
+      if (action === 'deploy_unit') trigger = 'enemy_unit_deployed'
+      else if (action === 'play_order') trigger = 'enemy_order_played'
+      else if (action === 'attack_changed') trigger = 'unit_attack_changed'
+      else if (action === 'use_unit') {
+        if (draft.counterUnitAction === 'attack_hq') trigger = 'enemy_hq_attacked'
+        else if (draft.counterUnitAction === 'attack') trigger = 'enemy_unit_attacked'
+        else if (draft.counterUnitAction === 'act') trigger = 'enemy_unit_acted'
+        else if (draft.counterUnitAction === 'move') trigger = 'enemy_unit_moved_to_front'
+        else if (draft.counterUnitAction === 'ability') trigger = 'enemy_unit_ability_triggered'
       }
-      if (action === 'deploy_unit') return {counterAction: 'deploy_unit'}
-      if (action === 'attack_changed') return {counterAction: 'attack_changed'}
-      if (action === 'use_unit') {
-        if (draft.counterUnitAction === 'attack_hq') return {counterAction: 'use_unit', counterUnitAction: 'attack', counterAttackTarget: 'hq'}
-        if (draft.counterUnitAction === 'attack') return {counterAction: 'use_unit', counterUnitAction: 'attack', counterAttackTarget: 'unit'}
-        if (draft.counterUnitAction === 'act') return {counterAction: 'use_unit', counterUnitAction: 'act'}
-        if (draft.counterUnitAction === 'move') return {counterAction: 'use_unit', counterUnitAction: 'move'}
-        if (draft.counterUnitAction === 'ability') return {counterAction: 'use_unit', counterUnitAction: 'ability'}
-        // 上一版里「使用单位 + 任意」其实等于部署，挪回部署单位。
-        if (draft.counterUnitAction === 'any') return {counterAction: 'deploy_unit'}
+      if (trigger === null && typeof draft.counterTrigger === 'string' && COUNTER_TRIGGER_LABEL.has(draft.counterTrigger)) {
+        trigger = draft.counterTrigger
       }
-      return {}
+      return trigger === null ? {} : {counterTriggers: [trigger]}
     }
 
     /** 给「生成能力」用的触发说明：模型据此写 on_reveal 的前提条件。 */
     function counterPartsOf(form) {
-      const label = (list, value) => (list.find(([key]) => key === value) ?? [null, value])[1]
+      const label = (list, value) => (list.find(entry => entry[0] === value) ?? [null, value])[1]
+      const triggers = counterSelectedOf(form).map(value => COUNTER_TRIGGER_LABEL.get(value))
       const filter = counterFilterOf(form)
       return {
-        side: label(COUNTER_SIDES, form.counterSide),
-        action: label(COUNTER_ACTIONS, form.counterAction),
-        row: label(COUNTER_ROWS, form.counterRow),
-        unit_class: label(COUNTER_CLASSES, form.counterClass),
-        unit_action: label(COUNTER_UNIT_ACTIONS, form.counterUnitAction),
-        attack_target: label(COUNTER_ATTACK_TARGETS, form.counterAttackTarget),
-        ...(filter ? {
-          filter: {
-            side: label(COUNTER_FILTER_SIDES, filter.side ?? 'any'),
-            row: label(COUNTER_ROWS, filter.row ?? 'any'),
-            direction: label(COUNTER_FILTER_DIRECTIONS, filter.direction ?? 'any'),
-          },
-        } : {}),
+        triggers,
+        side: label(COUNTER_FILTER_SIDES, filter?.side ?? 'any'),
+        row: label(COUNTER_FILTER_ROWS, filter?.row ?? 'any'),
+        direction: label(COUNTER_FILTER_DIRECTIONS, filter?.direction ?? 'any'),
         counter_trigger: counterTriggerOf(form),
       }
     }
-
+    // 「待解放」是可配置词条：卡牌自己填触发前提，并指定解放后变成哪张衍生卡。
+    const LIBERATE_KEYWORD_ID = 'custom.kw_c0d62ad295084948a1cb'
+    const LIBERATE_PRESETS = [
+      ['己方在场单位数 ≥ 1', {test: 'compare', left: {count_units: {side: 'ally'}}, cmp: 'gte', right: 1}],
+      ['己方在场坦克数 ≥ 1', {test: 'compare', left: {count_units: {side: 'ally', unit_classes: ['tank']}}, cmp: 'gte', right: 1}],
+      ['己方在场步兵数 ≥ 1', {test: 'compare', left: {count_units: {side: 'ally', unit_classes: ['infantry']}}, cmp: 'gte', right: 1}],
+      ['敌方在场单位数 ≥ 1', {test: 'compare', left: {count_units: {side: 'enemy'}}, cmp: 'gte', right: 1}],
+    ]
     const INITIAL = {
       name: '', author: '', kind: 'unit', unitClass: 'infantry',
       cost: 1, operationCost: 1, attack: 1, health: 1,
       rarity: 'standard', faction: '', sin: '', flavor: '', displayText: '',
       keywords: [], abilityText: '', abilities: '[]', playTarget: 'null',
       keywordParams: {},
-      counterSide: 'enemy', counterAction: 'deploy_unit', counterUnitAction: 'any',
-      counterAttackTarget: 'unit', counterRow: 'any', counterClass: 'any',
+      counterTriggers: [], counterGroup: 'unit', counterEvent: '',
       counterFilterSide: 'any', counterFilterRow: 'any', counterFilterDirection: 'any',
+      liberation: {mode: 'condition', premise: '', tokenId: ''},
       derivedEnabled: false, tokens: [],
     }
-
     function pickText() {
       const lang = navigator.language || 'zh'
       return lang.toLowerCase().startsWith('en') ? TEXT.en : TEXT.zh
@@ -478,7 +677,29 @@ window.__ModuleLoader__.load({
         operation_cost: isUnit ? num(form.operationCost) : 0,
         attack: isUnit ? num(form.attack) : 0,
         health: hasHealth ? num(form.health) : 0,
-        keywords: form.keywords.map(id => ({id, version: keywordIndex.get(id) ?? 1, params: form.keywordParams?.[id] ?? {}})),
+        keywords: form.keywords.map(id => {
+          const ref = {id, version: keywordIndex.get(id) ?? 1, params: form.keywordParams?.[id] ?? {}}
+          // 「待解放」把触发方式 + 解放后的衍生卡写进词条自身的 abilities。
+          if (id === LIBERATE_KEYWORD_ID) {
+            const liberation = form.liberation ?? {}
+            const effects = liberation.tokenId ? [{op: 'liberate', target: 'self', token_id: liberation.tokenId}] : null
+            if (effects) {
+              if (liberation.mode === 'own_counter') {
+                ref.abilities = [{trigger: 'own_counter_triggered', effects}]
+              } else if (liberation.mode === 'any_counter') {
+                ref.abilities = [{trigger: 'any_counter_triggered', effects}]
+              } else {
+                try {
+                  const premise = liberation.premise ? JSON.parse(liberation.premise) : null
+                  if (premise) ref.abilities = [{trigger: 'when_condition', premise, effects}]
+                } catch {
+                  // 前提 JSON 不合法时先不写，交给校验提示。
+                }
+              }
+            }
+          }
+          return ref
+        }),
         play_target: JSON.parse(form.playTarget.trim() === '' ? 'null' : form.playTarget),
         abilities: [],
         tokens: form.derivedEnabled && Array.isArray(form.tokens)
@@ -496,7 +717,7 @@ window.__ModuleLoader__.load({
               keywords: Array.isArray(token.keywords) ? token.keywords : [],
               abilities: Array.isArray(token.abilities) ? token.abilities : [],
               play_target: token.play_target ?? null,
-              counter_trigger: kind === 'counter' ? token.counter_trigger ?? null : null,
+              counter_trigger: kind === 'counter' ? (token.counter_trigger || null) : null,
               // 衍生卡默认不可加入卡组，关掉开关才允许。
               deck_building: token.deck_building === 'allowed' ? 'allowed' : 'generated_only',
               rarity: token.rarity ?? 'standard',
@@ -516,10 +737,8 @@ window.__ModuleLoader__.load({
       if (form.kind === 'counter') {
         card.counter_trigger = counterTriggerOf(form)
         // 攻击力变化反制可以带一个过滤条件（阵营 / 位置 / 变化方向）。
-        if (card.counter_trigger === 'unit_attack_changed') {
-          const filter = counterFilterOf(form)
-          if (filter) card.counter_filter = filter
-        }
+        const counterFilter = counterFilterOf(form)
+        if (counterFilter) card.counter_filter = counterFilter
       }
       const raw = form.abilities.trim()
       if (raw !== '' && raw !== '[]') {
@@ -672,7 +891,7 @@ window.__ModuleLoader__.load({
             }))))
     }
 
-    function TokenEditor({token, index, keywords, t, onChange, onRemove, referenced}) {
+    function TokenEditor({token, index, keywords, t, tokens, onChange, onRemove, referenced}) {
       const [generating, setGenerating] = React.useState(false)
       const [genResult, setGenResult] = React.useState({kind: 'idle'})
       const [clarify, setClarify] = React.useState({rounds: [], question: '', answer: ''})
@@ -680,14 +899,28 @@ window.__ModuleLoader__.load({
       const hasAbilities = Array.isArray(token.abilities) && token.abilities.length > 0
       const kindOptions = KINDS.filter(([value]) => value !== 'hq')
       const patch = values => onChange(values)
+      // 同一张母卡下的其它衍生卡：可以互相引用（获得 / 变成）。
+      const siblings = (Array.isArray(tokens) ? tokens : []).filter(entry => entry.token_id !== token.token_id)
 
       const tokenContext = () => ({
         name: token.name, kind: token.kind, unit_class: token.unit_class,
         cost: num(token.cost), operation_cost: num(token.operation_cost),
         attack: num(token.attack), health: num(token.health),
-        counter_trigger: token.counter_trigger ?? null,
+        counter_trigger: token.kind === 'counter' ? (token.counter_trigger || null) : null,
         keywords: (token.keywords ?? []).map(entry => entry.id),
+        self_token_id: token.token_id,
+        tokens: (Array.isArray(tokens) ? tokens : []).map(entry => ({token_id: entry.token_id, name: entry.name, kind: entry.kind})),
       })
+
+      /** 直接把「获得另一张衍生卡 / 变成另一张衍生卡」写成这张卡的能力。 */
+      function graftLink(link, mode) {
+        const trigger = token.kind === 'counter' ? 'on_reveal' : 'on_play'
+        const effect = mode === 'create'
+          ? {op: 'create_card', player: 'owner', token_id: link.token_id, amount: 1}
+          : {op: 'transform', target: 'self', token_id: link.token_id, inherit: 'none'}
+        patch({abilities: [{trigger, effects: [effect]}], play_target: null})
+        setGenResult({kind: 'generated'})
+      }
 
       async function generate(answer) {
         if (String(token.abilityText ?? '').trim() === '') {
@@ -701,18 +934,17 @@ window.__ModuleLoader__.load({
         setGenerating(true)
         setGenResult({kind: 'working'})
         try {
-          const body = await (await fetch(API + '/abilities', {
-            method: 'POST', headers: {'content-type': 'application/json'},
-            body: JSON.stringify({
-              description: String(token.abilityText).trim(),
-              card: tokenContext(),
-              counter: null,
-              clarifications: rounds,
-            }),
-          })).json()
+          const body = await requestAbilities({
+            description: String(token.abilityText).trim(),
+            card: tokenContext(),
+            counter: null,
+            clarifications: rounds,
+          })
           if (body.ok) {
             patch({abilities: body.abilities, play_target: body.playTarget ?? null})
-            setGenResult({kind: 'generated'})
+            setGenResult(Array.isArray(body.validation_errors) && body.validation_errors.length > 0
+              ? {kind: 'invalid', message: `生成结果还有校验问题：${body.validation_errors.join('；')}`}
+              : {kind: 'generated'})
             setClarify({rounds: [], question: '', answer: ''})
           } else if (body.needAnswer) {
             setClarify({rounds, question: body.question ?? '', answer: ''})
@@ -741,7 +973,12 @@ window.__ModuleLoader__.load({
             style: styles.input, value: token.name, onChange: event => patch({name: event.target.value}),
           })),
           h(Field, {label: t.derivedKind}, h('select', {
-            style: styles.input, value: token.kind, onChange: event => patch({kind: event.target.value}),
+            style: styles.input, value: token.kind, onChange: event => {
+            const kind = event.target.value
+            patch(kind === 'counter' && !token.counter_trigger
+              ? {kind, counter_trigger: ''}
+              : {kind})
+          },
           }, kindOptions.map(([value, label]) => h('option', {key: value, value}, label)))),
           isUnit ? h(Field, {label: t.unitClass}, h('select', {
             style: styles.input, value: token.unit_class ?? 'infantry', onChange: event => patch({unit_class: event.target.value}),
@@ -753,9 +990,9 @@ window.__ModuleLoader__.load({
             style: styles.input, value: token.sin ?? '', onChange: event => patch({sin: event.target.value}),
           }, SINS.map(([value, label]) => h('option', {key: value, value}, label)))),
           token.kind === 'counter' ? h(Field, {label: t.counterTriggerShort}, h('select', {
-            style: styles.input, value: token.counter_trigger ?? 'enemy_unit_deployed',
+            style: styles.input, value: token.counter_trigger ?? '',
             onChange: event => patch({counter_trigger: event.target.value}),
-          }, COUNTER_SUPPORTED.map(([value, label]) => h('option', {key: value, value}, label)))) : null),
+          }, [h('option', {key: '', value: ''}, t.counterPick)].concat(COUNTER_TRIGGERS.map(([value, label]) => h('option', {key: value, value}, label))))) : null),
 
         h('div', {style: styles.groupLabel}, t.sectionStats),
         h('div', {className: 'ccs-grid', style: styles.grid},
@@ -829,6 +1066,17 @@ window.__ModuleLoader__.load({
               generating ? t.generating : t.clarifySend),
             h('button', {type: 'button', style: styles.ghost, onClick: () => setClarify(current => ({...current, question: '', answer: ''}))}, t.clarifyCancel))) : null,
 
+        siblings.length > 0 ? h('div', {style: styles.groupLabel}, t.derivedLinks) : null,
+        siblings.length > 0 ? h('div', {style: styles.hint}, t.derivedLinksHint) : null,
+        siblings.length > 0 ? h('div', {style: {display: 'flex', flexDirection: 'column', gap: 6}},
+          siblings.map(link => h('div', {
+            key: link.token_id,
+            style: {display: 'flex', alignItems: 'center', gap: 10, padding: '6px 8px', borderRadius: 8, background: C.surface2},
+          },
+            h('span', {style: styles.ellipsisText}, (link.name || '(未命名)') + ' · ' + link.token_id),
+            h('button', {type: 'button', style: styles.ghost, onClick: () => graftLink(link, 'create')}, t.derivedObtain),
+            isUnit ? h('button', {type: 'button', style: styles.ghost, onClick: () => graftLink(link, 'transform')}, t.derivedBecome) : null))) : null,
+
         h('label', {style: {display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, cursor: 'pointer', flexWrap: 'wrap'}},
           h('input', {
             type: 'checkbox',
@@ -841,7 +1089,7 @@ window.__ModuleLoader__.load({
     }
 
     // 衍生卡页面：在主卡里定义子卡（tokens）。能搜到现成卡就直接复制定义，否则手动填。
-    function DerivedPage({form, set, onBack, t, keywords}) {
+    function DerivedPage({form, set, onBack, t, keywords, qaDock, qaOpen, onToggleQa}) {
       const tokens = Array.isArray(form.tokens) ? form.tokens : []
       const [query, setQuery] = React.useState('')
       const [results, setResults] = React.useState([])
@@ -930,12 +1178,18 @@ window.__ModuleLoader__.load({
       }
 
       return h('div', {style: styles.root},
-        h('div', {style: styles.card},
+        h('div', {style: {display: 'flex', gap: 12, width: '100%', height: '100%', minHeight: 0, justifyContent: 'center'}},
+        h('div', {style: {...styles.card, flex: '1 1 auto', minWidth: 0, width: 'auto'}},
           h('div', {className: 'ccs-header', style: styles.header},
             h('button', {type: 'button', style: styles.ghost, onClick: onBack}, '← ' + t.derivedBack),
             h('div', {style: styles.titleBox},
               h('div', {style: styles.title}, t.derivedTitle),
-              h('div', {className: 'ccs-ellipsis', style: styles.subtitle}, t.derivedHint))),
+              h('div', {className: 'ccs-ellipsis', style: styles.subtitle}, t.derivedHint)),
+            h('button', {
+              type: 'button',
+              style: styles.ghost,
+              onClick: onToggleQa,
+            }, qaOpen ? t.qaTitle + ' ×' : t.qaTitle)),
 
           h('div', {className: 'ccs-body', style: styles.body},
 
@@ -966,14 +1220,16 @@ window.__ModuleLoader__.load({
             tokens.length === 0 ? h('div', {style: styles.hint}, t.derivedEmpty) : null,
             tokens.map((token, index) => h(TokenEditor, {
               key: token.token_id ?? index,
-              token, index, keywords, t,
+              token, index, keywords, t, tokens,
               referenced: referenced(token.token_id),
               onChange: patch => update(index, patch),
               onRemove: () => remove(index),
             })),
 
             h('div', {style: {display: 'flex', gap: 10}},
-              h('button', {type: 'button', style: styles.button(false), onClick: addBlank}, '+ ' + t.derivedAdd)))))
+              h('button', {type: 'button', style: styles.button(false), onClick: addBlank}, '+ ' + t.derivedAdd)))),
+          qaDock,
+        ))
     }
 
     function Studio() {
@@ -987,7 +1243,7 @@ window.__ModuleLoader__.load({
       const [view, setView] = React.useState('card')
       // 维护者设置：提交 PR 后自动合并并发布给所有玩家。
       const [autoPublish, setAutoPublishState] = React.useState(false)
-      // 用过的署名：最近的排最前，点一下就填。
+      // 用过的署名：最近的排最前，点一下就填入。
       const [authors, setAuthors] = React.useState([])
       // 两种模式：制作新卡（校验后攒进卡包，最后一起提交）/ 修改老卡（带 replaces 的单卡）。
       const [mode, setMode] = React.useState('new')
@@ -1001,10 +1257,19 @@ window.__ModuleLoader__.load({
       const [loadBusy, setLoadBusy] = React.useState(false)
       const [loadMatches, setLoadMatches] = React.useState([])
       const [loadError, setLoadError] = React.useState('')
+      // 卡库更新按钮：手动拉一次线上卡库。
+      const [catalogBusy, setCatalogBusy] = React.useState(false)
+      const [catalogNote, setCatalogNote] = React.useState('')
       // 生成能力时模型可以反问：待回答的问题 + 追问历史，跟草稿一起存。
       const [clarify, setClarify] = React.useState({rounds: [], question: '', answer: ''})
+      const [chat, setChat] = React.useState([])
+      const [chatInput, setChatInput] = React.useState('')
+      const [chatBusy, setChatBusy] = React.useState(false)
+      const [qaOpen, setQaOpen] = React.useState(false)
       const clarifyStateRef = React.useRef(clarify)
       clarifyStateRef.current = clarify
+      const chatRef = React.useRef(chat)
+      chatRef.current = chat
       // 草稿：离开面板（组件卸载）后表单还能回来，存在本机 ~/.dsh/chao-card-studio/draft.json。
       const [draftReady, setDraftReady] = React.useState(false)
       const formRef = React.useRef(form)
@@ -1042,13 +1307,23 @@ window.__ModuleLoader__.load({
                   answer: typeof savedClarify.answer === 'string' ? savedClarify.answer : '',
                 })
               }
+              // 老草稿里曾经默认填过「敌方部署单位」；没有手动选过的清掉，避免看起来没选却提交了它。
+              if (!formDraft.counterManual
+                && Array.isArray(formDraft.counterTriggers)
+                && formDraft.counterTriggers.length === 1
+                && formDraft.counterTriggers[0] === 'enemy_unit_deployed') {
+                formDraft.counterTriggers = []
+              }
+              const migratedDraftCounter = migrateCounterTriggers(formDraft.counterTriggers, formDraft.counterFilterSide)
+              formDraft.counterTriggers = migratedDraftCounter.triggers
+              formDraft.counterFilterSide = migratedDraftCounter.side
+              setChat(Array.isArray(draft.chat)
+                ? draft.chat.filter(entry => entry !== null && typeof entry === 'object' && typeof entry.content === 'string').slice(-60)
+                : [])
               setForm(current => ({
                 ...INITIAL,
                 ...formDraft,
                 // 1.1.2 之前的草稿只有 counterTrigger，换成新的几段选择。
-                ...(formDraft.counterSide === undefined && typeof formDraft.counterTrigger === 'string'
-                  ? legacyCounterParts(formDraft.counterTrigger)
-                  : {}),
                 ...migrateCounterDraft(formDraft),
                 keywords: Array.isArray(formDraft.keywords)
                   ? formDraft.keywords.filter(entry => typeof entry === 'string')
@@ -1067,18 +1342,18 @@ window.__ModuleLoader__.load({
         const timer = window.setTimeout(() => {
           fetch(API + '/draft', {
             method: 'POST', headers: {'content-type': 'application/json'},
-            body: JSON.stringify({draft: {...form, clarify}}),
+            body: JSON.stringify({draft: {...form, clarify, chat}}),
           }).catch(() => {})
         }, 400)
         return () => window.clearTimeout(timer)
-      }, [form, clarify, draftReady])
+      }, [form, clarify, chat, draftReady])
 
       // 切走面板会卸载组件，卸载时用 sendBeacon 把最后一次改动补存。
       React.useEffect(() => {
         if (!draftReady) return undefined
         return () => {
           try {
-            const blob = new Blob([JSON.stringify({draft: {...formRef.current, clarify: clarifyStateRef.current}})],
+            const blob = new Blob([JSON.stringify({draft: {...formRef.current, clarify: clarifyStateRef.current, chat: chatRef.current}})],
               {type: 'application/json'})
             if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') navigator.sendBeacon(API + '/draft', blob)
           } catch {
@@ -1090,6 +1365,12 @@ window.__ModuleLoader__.load({
       const keywordIndex = React.useMemo(() => {
         const map = new Map()
         for (const entry of catalog.keywords) map.set(entry.id, entry.version ?? 1)
+        return map
+      }, [catalog.keywords])
+
+      const keywordNameById = React.useMemo(() => {
+        const map = {}
+        for (const entry of catalog.keywords) map[entry.id] = entry.name ?? entry.id
         return map
       }, [catalog.keywords])
 
@@ -1126,7 +1407,7 @@ window.__ModuleLoader__.load({
             body: JSON.stringify({autoPublish: value}),
           })
         } catch {
-          // 存不上就先用当前界面状态
+          // 存不上就先用当前界面状态。
         }
       }
 
@@ -1143,9 +1424,58 @@ window.__ModuleLoader__.load({
             body: JSON.stringify({authors: next}),
           })
         } catch {
-          // 存不上就先用当前界面状态
+          // 存不上就先用当前界面状态。
         }
       }
+      // 手动更新卡库：调后端 gh 拉一次线上卡库，再刷新面板里的阵营与词条。
+      async function onCatalogRefresh() {
+        if (catalogBusy) return
+        setCatalogBusy(true)
+        setCatalogNote('')
+        try {
+          const body = await (await fetch(API + '/catalog/refresh', {method: 'POST'})).json()
+          if (!body.ok) throw new Error(body.error ?? '更新失败')
+          const view = await (await fetch(API + '/catalog', {cache: 'no-store'})).json()
+          if (view.ok) setCatalog({factions: view.factions ?? [], keywords: view.keywords ?? [], loading: false, error: ''})
+          const seconds = typeof body.took_ms === 'number' ? (body.took_ms / 1000).toFixed(1) + 's' : ''
+          setCatalogNote(`卡库已更新：v${body.catalog_version ?? '?'} · ${body.cards} 张` + (seconds ? ` · ${seconds}` : ''))
+        } catch (error) {
+          setCatalogNote(`卡库更新失败：${error.message}`)
+        } finally {
+          setCatalogBusy(false)
+        }
+      }
+      // 插件客户端文件变化时自动刷新：改完代码不用手动重开面板。
+      React.useEffect(() => {
+        let live = true
+        let current = ''
+        const tick = async () => {
+          try {
+            const body = await (await fetch(API + '/client-rev', {cache: 'no-store'})).json()
+            if (!live || body === null || typeof body !== 'object' || body.ok !== true) return
+            if (current === '') {
+              current = body.rev
+              const tried = window.sessionStorage ? window.sessionStorage.getItem('ccs-client-rev') : null
+              if (tried !== null && tried !== body.rev) {
+                if (window.sessionStorage) window.sessionStorage.setItem('ccs-client-rev', body.rev)
+                window.location.reload()
+              }
+              return
+            }
+            if (body.rev !== current) {
+              current = body.rev
+              if (window.sessionStorage) window.sessionStorage.setItem('ccs-client-rev', body.rev)
+              window.location.reload()
+            }
+          } catch {
+            // 查不到就等下一次
+          }
+        }
+        tick()
+        const timer = window.setInterval(tick, 3000)
+        return () => { live = false; window.clearInterval(timer) }
+      }, [])
+
       // 卡包：本机 ~/.dsh/chao-card-studio/pack.json，面板重开也还在。
       React.useEffect(() => {
         let live = true
@@ -1164,13 +1494,15 @@ window.__ModuleLoader__.load({
             body: JSON.stringify({pack: next}),
           })
         } catch {
-          // 存不上就先用当前界面状态
+          // 存不上就先用当前界面状态。
         }
       }
 
       function formFromDefinition(definition) {
-        const parts = definition.kind === 'counter' ? legacyCounterParts(definition.counter_trigger ?? '') : {}
         const filter = definition.kind === 'counter' ? (definition.counter_filter ?? {}) : {}
+        const migratedCounter = migrateCounterTriggers(definition.kind === 'counter' ? definition.counter_trigger : [], definition.kind === 'counter' ? (definition.counter_filter?.side ?? null) : null)
+        const rawTriggers = definition.kind === 'counter' ? definition.counter_trigger : null
+        const triggers = migratedCounter.triggers
         return {
           ...INITIAL,
           name: definition.name ?? '',
@@ -1187,6 +1519,20 @@ window.__ModuleLoader__.load({
           displayText: definition.display_text ?? '',
           keywords: (definition.keywords ?? []).map(entry => entry.id),
           keywordParams: Object.fromEntries((definition.keywords ?? []).map(entry => [entry.id, entry.params ?? {}])),
+          // 待解放词条：把触发方式、前提和解放后变成的衍生卡还原到表单。
+          liberation: (() => {
+            const ref = (definition.keywords ?? []).find(entry => entry.id === LIBERATE_KEYWORD_ID)
+            const ability = ref && Array.isArray(ref.abilities) ? ref.abilities[0] : null
+            const effect = ability && Array.isArray(ability.effects) ? ability.effects.find(item => item && item.op === 'liberate') : null
+            const trigger = ability?.trigger
+            return {
+              mode: trigger === 'own_counter_triggered' ? 'own_counter'
+                : trigger === 'any_counter_triggered' ? 'any_counter'
+                  : 'condition',
+              premise: ability && ability.premise ? JSON.stringify(ability.premise) : '',
+              tokenId: effect && typeof effect.token_id === 'string' ? effect.token_id : '',
+            }
+          })(),
           // 改旧卡时把它的衍生卡一起带进来，否则这一版会把它们丢掉。
           derivedEnabled: Array.isArray(definition.tokens) && definition.tokens.length > 0,
           tokens: (definition.tokens ?? []).map(token => ({
@@ -1202,13 +1548,15 @@ window.__ModuleLoader__.load({
           abilities: JSON.stringify(definition.abilities ?? []),
           playTarget: JSON.stringify(definition.play_target ?? null),
           abilityText: '',
+          counterTriggers: triggers,
+          counterFilterSide: migratedCounter.side,
+          counterFilterRow: filter.row ?? 'any',
+          counterTriggers: triggers,
           counterFilterSide: filter.side ?? 'any',
           counterFilterRow: filter.row ?? 'any',
           counterFilterDirection: filter.direction ?? 'any',
-          ...parts,
         }
       }
-
       async function searchCard() {
         const query = loadQuery.trim()
         if (query === '') return
@@ -1337,7 +1685,10 @@ window.__ModuleLoader__.load({
           })).json()
           if (!body.ok) throw new Error((body.errors ?? []).map(error => error.message).join('；') || body.error || '提交失败')
           setResult({kind: 'submitted', prUrl: body.pr_url, prNumber: body.pr_number, publish: body.publish ?? null, packCount: body.card_count})
-          setPackNote('')
+          // 提交成功后自动清空卡包，避免误把同一包再提交一次。
+          setPackEditIndex(null)
+          await persistPack({name: '', description: '', cards: []})
+          setPackNote(t.packCleared)
         } catch (error) {
           setPackNote(`${t.publishFailed}：${error.message}`)
         } finally {
@@ -1376,7 +1727,7 @@ window.__ModuleLoader__.load({
             })).json()
             if (!body.ok) throw new Error(body.error ?? t.updateFailed)
           } catch (error) {
-            // 替换工坊自己时这条连接会断，下面等它重新起来再核对版本
+            // 替换工坊自己时这条连接会断，下面等它重新起来再核对版本。
           }
           // 安装完等插件重新上线：制卡插件立刻回来，工坊自己会触发一次热重载。
           for (let attempt = 0; attempt < 20; attempt += 1) {
@@ -1407,12 +1758,20 @@ window.__ModuleLoader__.load({
           }
           if (Object.keys(defaults).length > 0) keywordParams = {...keywordParams, [id]: defaults}
         }
-        return {...current, keywords, keywordParams}
+        // 第一次选中「待解放」时给个默认前提，省得空配置直接报错。
+        let liberation = current.liberation ?? {mode: 'condition', premise: '', tokenId: ''}
+        if (!selected && id === LIBERATE_KEYWORD_ID && !liberation.premise) {
+          liberation = {...liberation, premise: JSON.stringify(LIBERATE_PRESETS[0][1])}
+        }
+        return {...current, keywords, keywordParams, liberation}
       })
 
       async function generate(answer) {
         if (form.abilityText.trim() === '') {
           return setResult({kind: 'invalid', errors: [{message: t.needAbility}]})
+        }
+        if (form.kind === 'counter' && counterTriggerOf(form) === null) {
+          return setResult({kind: 'invalid', errors: [{message: t.counterUnsupported}]})
         }
         // 回答上一轮追问：把这一问一答并进历史，再让模型继续。
         const replied = typeof answer === 'string' && answer.trim() !== '' && clarify.question !== ''
@@ -1424,24 +1783,29 @@ window.__ModuleLoader__.load({
         setResult({kind: 'working'})
         try {
           const card = buildCard({...form, abilities: '[]'}, keywordIndex)
-          const body = await (await fetch(API + '/abilities', {
-            method: 'POST', headers: {'content-type': 'application/json'},
-            body: JSON.stringify({
-              description: form.abilityText.trim(),
-              card,
-              counter: form.kind === 'counter' ? counterPartsOf(form) : null,
-              clarifications: rounds,
-            }),
-          })).json()
+          const body = await requestAbilities({
+            description: form.abilityText.trim(),
+            card,
+            counter: form.kind === 'counter' ? counterPartsOf(form) : null,
+            replaces: replaces ?? null,
+            clarifications: rounds,
+          })
           if (body.ok) {
             set({
               abilities: JSON.stringify(body.abilities),
               playTarget: JSON.stringify(body.playTarget ?? null),
             })
-            setResult({kind: 'generated', abilities: body.abilities, playTarget: body.playTarget ?? null})
+            if (Array.isArray(body.validation_errors) && body.validation_errors.length > 0) {
+              setResult({kind: 'invalid', errors: body.validation_errors.map(message => ({message}))})
+            } else {
+              setResult({kind: 'generated', abilities: body.abilities, playTarget: body.playTarget ?? null})
+            }
             setClarify({rounds: [], question: '', answer: ''})
+            setChat(current => [...current, {role: 'assistant', content: t.qaApplied}].slice(-60))
           } else if (body.needAnswer) {
             setClarify({rounds, question: body.question ?? '', answer: ''})
+            setChat(current => [...current, {role: 'assistant', content: String(body.question ?? '')}].slice(-60))
+            setQaOpen(true)
             setResult({kind: 'idle'})
           } else {
             setResult({kind: 'invalid', errors: [{message: body.error ?? '生成失败'}]})
@@ -1454,6 +1818,42 @@ window.__ModuleLoader__.load({
       }
 
 
+      // 右侧「机制问答」：普通对话；如果正等着回答生成追问，则把输入当成追问回答继续生成。
+      async function sendChat() {
+        const text = chatInput.trim()
+        if (text === '' || chatBusy || generating) return
+        const nextMessages = [...chat, {role: 'user', content: text}].slice(-60)
+        setChat(nextMessages)
+        setChatInput('')
+        if (clarify.question !== '') {
+          await generate(text)
+          return
+        }
+        setChatBusy(true)
+        try {
+          const card = buildCard({...form, abilities: '[]'}, keywordIndex)
+          const response = await fetch(API + '/chat', {
+            method: 'POST', headers: {'content-type': 'application/json'},
+            body: JSON.stringify({messages: nextMessages.slice(-16), card}),
+          })
+          const data = await response.json().catch(() => null)
+          const reply = data !== null && data.ok === true
+            ? String(data.reply ?? '')
+            : `（出错：${data?.error ?? '请求失败'}）`
+          setChat(current => [...current, {role: 'assistant', content: reply}].slice(-60))
+          if (data !== null && data.ok === true && Array.isArray(data.abilities) && data.abilities.length > 0) {
+            set({
+              abilities: JSON.stringify(data.abilities),
+              playTarget: JSON.stringify(data.playTarget ?? null),
+            })
+            setChat(current => [...current, {role: 'assistant', content: t.qaApplied}].slice(-60))
+          }
+        } catch (failure) {
+          setChat(current => [...current, {role: 'assistant', content: `（请求失败：${failure?.message ?? ''}）`}].slice(-60))
+        } finally {
+          setChatBusy(false)
+        }
+      }
       async function run(mode) {
         if (form.name.trim() === '') return setResult({kind: 'invalid', errors: [{message: t.needName}]})
         if (form.author.trim() === '') return setResult({kind: 'invalid', errors: [{message: t.needAuthor}]})
@@ -1511,6 +1911,8 @@ window.__ModuleLoader__.load({
       const parametricKeywords = keywordList.filter(entry => form.keywords.includes(entry.id)
         && entry.parameters !== undefined && entry.parameters !== null
         && Object.keys(entry.parameters).length > 0)
+      // 「待解放」需要额外填触发前提和解放后的衍生卡。
+      const liberationSelected = form.keywords.includes(LIBERATE_KEYWORD_ID)
 
       const renderKeywordGroup = (title, list) => list.length === 0 ? null : h('div', {style: {marginBottom: 12}},
         h('div', {style: styles.groupLabel}, title),
@@ -1526,9 +1928,24 @@ window.__ModuleLoader__.load({
       const hasAbilities = form.abilities !== '' && form.abilities !== '[]'
       const isUnit = form.kind === 'unit'
       const counterMapped = form.kind === 'counter' ? counterTriggerOf(form) : null
+      const counterSelected = counterSelectedOf(form)
+      const counterNeedsSide = counterSelected.some(value => COUNTER_SIDE_FREE.includes(value))
+      const counterNeedsRow = counterSelected.some(value => value === 'unit_attack_changed' || COUNTER_ROW_FREE.includes(value))
+      const counterNeedsDirection = counterSelected.includes('unit_attack_changed')
+      function toggleCounterTrigger(value) {
+        const next = counterSelected.includes(value)
+          ? counterSelected.filter(entry => entry !== value)
+          : [...counterSelected, value]
+        set({counterTriggers: next.slice(0, 8), counterManual: true})
+      }
       const counterMappedLabel = counterMapped === null
         ? ''
-        : (COUNTER_SUPPORTED.find(([value]) => value === counterMapped) ?? [null, counterMapped])[1]
+        : (Array.isArray(counterMapped) ? counterMapped : [counterMapped])
+          .map(value => COUNTER_TRIGGER_LABEL.get(value) ?? value)
+          .join(' / ')
+
+      // 按词条计价手册估算这张单位卡的「应有攻防」。
+      const estimate = estimateCard(form, keywordNameById)
 
       const updatePending = (update.data?.components ?? []).filter(entry => entry.newer)
       const updateActionable = updatePending.filter(entry => entry.updatable)
@@ -1584,13 +2001,69 @@ window.__ModuleLoader__.load({
         applyUpdate()
       }
 
+      const qaDock = qaOpen ? h('div', {
+            className: 'ccs-qa-dock',
+            style: {flex: '0 0 380px', minWidth: 320, height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column',
+              borderRadius: 16, border: '1px solid ' + C.line, background: C.surface, overflow: 'hidden',
+              boxShadow: '0 18px 60px rgba(0,0,0,.34)'},
+          },
+            h('div', {style: {display: 'flex', alignItems: 'center', gap: 8, padding: '12px 14px', borderBottom: '1px solid ' + C.line}},
+              h('div', {style: {flex: '1 1 auto', fontSize: 12, fontWeight: 600, color: C.text}}, t.qaTitle),
+              clarify.question !== '' ? h('span', {style: {fontSize: 10, color: C.warn, whiteSpace: 'nowrap'}}, t.qaAsk) : null,
+              h('button', {type: 'button', style: {...styles.ghost, padding: '2px 8px'}, onClick: () => setQaOpen(false)}, '×')),
+            h('div', {
+              style: {flex: '1 1 auto', minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8, padding: '12px 14px'},
+            },
+              chat.length === 0
+                ? h('div', {style: {display: 'flex', justifyContent: 'flex-start'}},
+                  h('div', {style: {maxWidth: '92%', padding: '8px 10px', borderRadius: '10px 10px 10px 3px', background: 'rgba(148,163,184,.14)', border: '1px solid ' + C.line, fontSize: 12, lineHeight: 1.65, whiteSpace: 'pre-wrap', color: C.text}}, t.qaHint))
+                : null,
+              chat.map((message, index) => h('div', {key: 'chat' + index, style: {display: 'flex', justifyContent: message.role === 'assistant' ? 'flex-start' : 'flex-end'}},
+                h('div', {style: message.role === 'assistant'
+                  ? {maxWidth: '92%', padding: '8px 10px', borderRadius: '10px 10px 10px 3px', background: 'rgba(148,163,184,.14)', border: '1px solid ' + C.line, fontSize: 12, lineHeight: 1.65, whiteSpace: 'pre-wrap', color: C.text}
+                  : {maxWidth: '92%', padding: '8px 10px', borderRadius: '10px 10px 3px 10px', background: 'rgba(63,142,230,.18)', border: '1px solid rgba(63,142,230,.4)', fontSize: 12, lineHeight: 1.65, whiteSpace: 'pre-wrap', color: C.text}},
+                message.content))),
+              chatBusy || generating ? h('div', {style: {alignSelf: 'flex-start', fontSize: 11, color: C.dim}}, t.qaGenerating) : null,
+              !generating && result.kind === 'invalid' && Array.isArray(result.errors) && result.errors.length > 0
+                ? h('div', {style: {alignSelf: 'stretch', fontSize: 12, color: C.bad, whiteSpace: 'pre-wrap', lineHeight: 1.6, padding: '8px 10px', borderRadius: 9, background: 'rgba(224,90,90,.10)', border: '1px solid rgba(224,90,90,.35)'}},
+                  result.errors.map(error => error.message).join('\n'))
+                : null),
+            h('div', {style: {padding: '12px 14px', borderTop: '1px solid ' + C.line, display: 'flex', flexDirection: 'column', gap: 8}},
+              h('div', {style: {display: 'flex', gap: 8, alignItems: 'flex-end'}},
+                h('textarea', {
+                  style: {...styles.textarea, flex: '1 1 auto', minHeight: 44, maxHeight: 130},
+                  value: chatInput,
+                  placeholder: clarify.question !== '' ? t.clarifyPlaceholder : t.qaChatPlaceholder,
+                  onChange: event => setChatInput(event.target.value),
+                  onKeyDown: event => {
+                    if (event.key === 'Enter' && !event.shiftKey) {
+                      event.preventDefault()
+                      sendChat()
+                    }
+                  },
+                }),
+                h('button', {
+                  type: 'button',
+                  style: styles.button(chatInput.trim() !== '' && !chatBusy && !generating),
+                  disabled: chatBusy || generating || chatInput.trim() === '',
+                  onClick: sendChat,
+                }, t.qaSend)),
+              h('div', {style: {display: 'flex', gap: 8}},
+                chat.length > 0 ? h('button', {type: 'button', style: styles.ghost, onClick: () => setChat([])}, t.qaClear) : null,
+                clarify.question !== '' ? h('button', {
+                  type: 'button',
+                  style: styles.ghost,
+                  onClick: () => setClarify(current => ({...current, question: '', answer: ''})),
+                }, t.clarifyCancel) : null))) : null
+
       if (view === 'derived') {
-        return h(DerivedPage, {form, set, onBack: () => setView('card'), t, keywords: catalog.keywords})
+        return h(DerivedPage, {form, set, onBack: () => setView('card'), t, keywords: catalog.keywords, qaDock, qaOpen, onToggleQa: () => setQaOpen(open => !open)})
       }
 
       return h('div', {style: styles.root},
         h('style', null, STYLE),
-        h('div', {className: 'ccs-card', style: styles.card},
+        h('div', {style: {display: 'flex', gap: 12, width: '100%', height: '100%', minHeight: 0, justifyContent: 'center'}},
+        h('div', {className: 'ccs-card', style: {...styles.card, flex: '1 1 auto', minWidth: 0, width: 'auto'}},
 
           h('div', {className: 'ccs-header', style: styles.header},
             h('div', {className: 'ccs-brand', style: styles.brand}, h(LauncherIcon, {size: 20})),
@@ -1599,11 +2072,24 @@ window.__ModuleLoader__.load({
               h('div', {style: styles.subtitle}, t.subtitle)),
             h('button', {
               type: 'button',
+              style: {...styles.updateBtn('quiet'), opacity: catalogBusy ? 0.6 : 1, cursor: catalogBusy ? 'default' : 'pointer'},
+              title: catalogNote || t.catalogRefreshHint,
+              disabled: catalogBusy,
+              onClick: onCatalogRefresh,
+            }, catalogBusy ? t.catalogRefreshing : t.catalogRefresh),
+            h('button', {
+              type: 'button',
               style: {...styles.updateBtn(updateTone), opacity: updateBusy ? 0.6 : 1, cursor: updateBusy ? 'default' : 'pointer'},
               title: updateTitle,
               disabled: updateBusy,
               onClick: onUpdateClick,
             }, updateLabel),
+            h('button', {
+              type: 'button',
+              style: {...styles.updateBtn('quiet'), cursor: 'pointer', borderColor: clarify.question !== '' ? C.warn : undefined},
+              title: clarify.question !== '' ? t.qaAsk : t.qaTitle,
+              onClick: () => setQaOpen(open => !open),
+            }, clarify.question !== '' ? t.qaTitle + ' ●' : t.qaTitle),
             h(StatusPill, {kind: result.kind})),
 
           h('div', {className: 'ccs-body', style: styles.body},
@@ -1619,6 +2105,8 @@ window.__ModuleLoader__.load({
                 style: {...styles.button(mode === 'edit'), opacity: mode === 'edit' ? 1 : 0.7},
                 onClick: () => { setMode('edit'); setPackEditIndex(null) },
               }, t.modeEdit)),
+
+            catalogNote !== '' ? h('div', {style: {fontSize: 11, color: C.faint}}, catalogNote) : null,
 
             mode === 'edit' ? h('div', {style: {...styles.details, padding: '12px 14px'}},
               replaces
@@ -1688,46 +2176,47 @@ window.__ModuleLoader__.load({
                 h(Field, {label: t.sin}, h('select', {
                   style: styles.input, value: form.sin, onChange: event => set({sin: event.target.value}),
                 }, SINS.map(([value, label]) => h('option', {key: value, value}, label)))),
-                form.kind === 'counter' && form.counterAction !== 'attack_changed'
-                  ? h(Field, {label: t.counterSide}, h('select', {
-                    style: styles.input, value: form.counterSide, onChange: event => set({counterSide: event.target.value}),
-                  }, COUNTER_SIDES.map(([value, label]) => h('option', {key: value, value}, label)))) : null,
-                form.kind === 'counter' ? h(Field, {label: t.counterAction}, h('select', {
-                  style: styles.input, value: form.counterAction, onChange: event => set({counterAction: event.target.value}),
-                }, COUNTER_ACTIONS.map(([value, label]) => h('option', {key: value, value}, label)))) : null,
-                form.kind === 'counter' && form.counterAction === 'deploy_unit' ? h(Field, {label: t.counterRow}, h('select', {
-                  style: styles.input, value: form.counterRow, onChange: event => set({counterRow: event.target.value}),
-                }, COUNTER_ROWS.map(([value, label]) => h('option', {key: value, value}, label)))) : null,
-                form.kind === 'counter' && form.counterAction === 'deploy_unit' ? h(Field, {label: t.counterClass}, h('select', {
-                  style: styles.input, value: form.counterClass, onChange: event => set({counterClass: event.target.value}),
-                }, COUNTER_CLASSES.map(([value, label]) => h('option', {key: value, value}, label)))) : null,
-                form.kind === 'counter' && form.counterAction === 'use_unit' ? h(Field, {label: t.counterUnitAction}, h('select', {
-                  style: styles.input, value: form.counterUnitAction, onChange: event => set({counterUnitAction: event.target.value}),
-                }, COUNTER_UNIT_ACTIONS.map(([value, label]) => h('option', {key: value, value}, label)))) : null,
-                form.kind === 'counter' && form.counterAction === 'use_unit' && form.counterUnitAction === 'attack'
-                  ? h(Field, {label: t.counterAttackTarget}, h('select', {
-                    style: styles.input, value: form.counterAttackTarget, onChange: event => set({counterAttackTarget: event.target.value}),
-                  }, COUNTER_ATTACK_TARGETS.map(([value, label]) => h('option', {key: value, value}, label)))) : null,
-                form.kind === 'counter' && form.counterAction === 'use_unit' && form.counterUnitAction === 'attack' && form.counterAttackTarget === 'unit'
-                  ? h(Field, {label: t.counterRow}, h('select', {
-                    style: styles.input, value: form.counterRow, onChange: event => set({counterRow: event.target.value}),
-                  }, COUNTER_ROWS.map(([value, label]) => h('option', {key: value, value}, label)))) : null,
-                form.kind === 'counter' && form.counterAction === 'use_unit' && form.counterUnitAction === 'attack' && form.counterAttackTarget === 'unit'
-                  ? h(Field, {label: t.counterClass}, h('select', {
-                    style: styles.input, value: form.counterClass, onChange: event => set({counterClass: event.target.value}),
-                  }, COUNTER_CLASSES.map(([value, label]) => h('option', {key: value, value}, label)))) : null,
-                form.kind === 'counter' && form.counterAction === 'attack_changed'
-                  ? h(Field, {label: t.counterFilterSide}, h('select', {
-                    style: styles.input, value: form.counterFilterSide, onChange: event => set({counterFilterSide: event.target.value}),
-                  }, COUNTER_FILTER_SIDES.map(([value, label]) => h('option', {key: value, value}, label)))) : null,
-                form.kind === 'counter' && form.counterAction === 'attack_changed'
-                  ? h(Field, {label: t.counterFilterRow}, h('select', {
-                    style: styles.input, value: form.counterFilterRow, onChange: event => set({counterFilterRow: event.target.value}),
-                  }, COUNTER_ROWS.map(([value, label]) => h('option', {key: value, value}, label)))) : null,
-                form.kind === 'counter' && form.counterAction === 'attack_changed'
-                  ? h(Field, {label: t.counterFilterDirection}, h('select', {
-                    style: styles.input, value: form.counterFilterDirection, onChange: event => set({counterFilterDirection: event.target.value}),
-                  }, COUNTER_FILTER_DIRECTIONS.map(([value, label]) => h('option', {key: value, value}, label)))) : null)),
+                form.kind === 'counter' ? h('div', {style: {gridColumn: '1 / -1'}},
+                  h('div', {style: {display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end'}},
+                    h(Field, {label: t.counterFilterSide}, h('select', {
+                      style: styles.input, value: form.counterFilterSide,
+                      onChange: event => set({counterFilterSide: event.target.value}),
+                    }, COUNTER_FILTER_SIDES.map(([value, label]) => h('option', {key: value, value}, label)))),
+                    h(Field, {label: t.counterCategory}, h('select', {
+                      style: styles.input, value: form.counterGroup,
+                      onChange: event => set({counterGroup: event.target.value, counterEvent: ''}),
+                    }, COUNTER_CATEGORIES.map(group => h('option', {key: group.kind, value: group.kind}, group.label)))),
+                    h(Field, {label: t.counterEvent}, h('select', {
+                      style: styles.input, value: form.counterEvent,
+                      onChange: event => {
+                        const value = event.target.value
+                        set({counterEvent: value})
+                        if (value !== '') {
+                          const next = counterSelected.includes(value)
+                            ? counterSelected
+                            : [...counterSelected, value].slice(0, 8)
+                          set({counterTriggers: next, counterManual: true})
+                        }
+                      },
+                    }, [h('option', {key: '', value: ''}, t.counterPick)]
+                      .concat((COUNTER_CATEGORY_EVENTS[form.counterGroup] || []).map(value => h('option', {key: value, value},
+                        t.counterShorts?.[value] ?? COUNTER_TRIGGER_LABEL.get(value)))))),
+                    counterNeedsRow ? h(Field, {label: t.counterFilterRow}, h('select', {
+                      style: styles.input, value: form.counterFilterRow,
+                      onChange: event => set({counterFilterRow: event.target.value}),
+                    }, COUNTER_FILTER_ROWS.map(([value, label]) => h('option', {key: value, value}, label)))) : null,
+                    counterNeedsDirection ? h(Field, {label: t.counterFilterDirection}, h('select', {
+                      style: styles.input, value: form.counterFilterDirection,
+                      onChange: event => set({counterFilterDirection: event.target.value}),
+                    }, COUNTER_FILTER_DIRECTIONS.map(([value, label]) => h('option', {key: value, value}, label)))) : null),
+                  counterSelected.length > 0 ? h('div', {style: {display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 10}},
+                    counterSelected.map(value => h('div', {
+                      key: value,
+                      style: {display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, padding: '3px 6px 3px 9px', borderRadius: 999, border: '1px solid ' + C.accent, background: 'rgba(63,142,230,.16)', color: C.accent},
+                    },
+                      COUNTER_TRIGGER_LABEL.get(value),
+                      h('button', {type: 'button', style: {...styles.ghost, padding: '0 4px', fontSize: 12, color: C.accent}, onClick: () => toggleCounterTrigger(value)}, '×')))) : null,
+                  h('div', {style: {fontSize: 11, color: C.faint, marginTop: 8, lineHeight: 1.6}}, t.counterMultiHint)) : null)),
               form.kind === 'counter' ? h('div', {
                 style: {marginTop: 10, fontSize: 11, lineHeight: 1.6, color: counterMapped === null ? C.warn : C.ok},
               },
@@ -1755,6 +2244,23 @@ window.__ModuleLoader__.load({
                   style: styles.input, type: 'number', min: 0, max: 100, value: form.health,
                   onChange: event => set({health: event.target.value}),
                 })) : null)),
+              estimate === null ? null : h('div', {
+                style: {
+                  marginTop: 10, padding: '8px 10px', borderRadius: 9,
+                  background: C.surface2, border: `1px solid ${Math.abs(estimate.over) >= 2 ? C.warn : C.line}`,
+                },
+              },
+                h('div', {style: {fontSize: 12, fontWeight: 600, color: Math.abs(estimate.over) >= 2 ? C.warn : C.ok}},
+                  `${t.valueLabel}：攻+防 ${estimate.body} · 基准 ${estimate.baseline} · 词条 +${estimate.keywordTotal.toFixed(1)}`
+                  + ` · 能力/条件 ${estimate.modifiers >= 0 ? '+' : ''}${estimate.modifiers.toFixed(1)}`
+                  + ` · 综合 ${estimate.value.toFixed(1)} · 超出 ${estimate.over >= 0 ? '+' : ''}${estimate.over.toFixed(1)}`),
+                h('div', {style: {fontSize: 11, color: C.faint, marginTop: 3, lineHeight: 1.6}},
+                  (estimate.parts.length > 0 ? `词条：${estimate.parts.join('、')}。` : t.valueNoKeywords)
+                  + ' '
+                  + (estimate.over >= 2 ? t.valueOver((estimate.over / 2).toFixed(1))
+                    : estimate.over <= -2 ? t.valueUnder((-estimate.over / 2).toFixed(1))
+                      : t.valueClose)
+                  + ' ' + t.valueHint)),
 
             h(Section, {title: t.sectionText},
               h('div', {className: 'ccs-grid', style: styles.grid},
@@ -1827,6 +2333,35 @@ window.__ModuleLoader__.load({
                         },
                       }))
                   }))) : null),
+              liberationSelected ? h('div', {style: {marginTop: 10, padding: '10px 12px', borderRadius: 9, border: `1px solid ${C.line}`, background: C.surface2, display: 'flex', flexDirection: 'column', gap: 8}},
+                h('div', {style: styles.groupLabel}, t.liberationTitle),
+                h('div', {style: styles.hint}, t.liberationHint),
+                h(Field, {label: t.liberationMode}, h('select', {
+                  style: styles.input, value: form.liberation?.mode ?? 'condition',
+                  onChange: event => set({liberation: {...(form.liberation ?? {}), mode: event.target.value}}),
+                }, [
+                  h('option', {key: 'condition', value: 'condition'}, t.liberationModeCondition),
+                  h('option', {key: 'own_counter', value: 'own_counter'}, t.liberationModeOwnCounter),
+                  h('option', {key: 'any_counter', value: 'any_counter'}, t.liberationModeAnyCounter),
+                ])),
+                (form.liberation?.mode ?? 'condition') === 'condition' ? h('div', null,
+                  h(Field, {label: t.liberationPremise}, h('textarea', {
+                    style: styles.textarea, value: form.liberation?.premise ?? '',
+                    placeholder: '{"test":"compare","left":{"count_units":{"side":"ally"}},"cmp":"gte","right":1}',
+                    onChange: event => set({liberation: {...(form.liberation ?? {}), premise: event.target.value}}),
+                  })),
+                  h('div', {style: {display: 'flex', gap: 8, flexWrap: 'wrap'}},
+                    LIBERATE_PRESETS.map(([label, premise]) => h('button', {
+                      key: label, type: 'button', style: styles.ghost,
+                      onClick: () => set({liberation: {...(form.liberation ?? {}), premise: JSON.stringify(premise)}}),
+                    }, label)))) : null,
+                form.derivedEnabled === true
+                  ? h(Field, {label: t.liberationForm}, h('select', {
+                    style: styles.input, value: form.liberation?.tokenId ?? '',
+                    onChange: event => set({liberation: {...(form.liberation ?? {}), tokenId: event.target.value}}),
+                  }, [h('option', {key: '', value: ''}, t.liberationNone)]
+                    .concat((form.tokens ?? []).map(token => h('option', {key: token.token_id, value: token.token_id}, (token.name || '(未命名)') + ' · ' + token.token_id)))))
+                  : h('div', {style: styles.hint}, t.liberationNeedDerived)) : null,
 
             h(Section, {title: t.sectionAbilities},
               h('div', {style: styles.hint}, t.abilitiesHint),
@@ -1848,19 +2383,6 @@ window.__ModuleLoader__.load({
                 h('summary', {style: styles.summary}, t.generatedDetails),
                 h('pre', {style: {...styles.scrollBox, marginTop: 8, marginBottom: 0}}, form.abilities),
                 form.playTarget !== 'null' ? h('div', {style: {marginTop: 6, fontSize: 11, color: C.faint}}, '出牌目标：' + form.playTarget) : null) : null,
-              clarify.question !== '' ? h('div', {style: {marginTop: 10, padding: '10px 12px', borderRadius: 9, border: `1px solid ${C.warn}`, background: 'rgba(217,160,59,.10)'}},
-                h('div', {style: {fontSize: 11.5, fontWeight: 600, color: C.warn, marginBottom: 6}}, t.clarifyTitle),
-                h('div', {style: {fontSize: 12, lineHeight: 1.65, whiteSpace: 'pre-wrap', color: C.text}}, clarify.question),
-                clarify.rounds.length > 0 ? h('div', {style: {fontSize: 11, color: C.faint, marginTop: 4}}, t.clarifyRounds(clarify.rounds.length)) : null,
-                h('textarea', {
-                  style: {...styles.textarea, marginTop: 8, minHeight: 56},
-                  value: clarify.answer,
-                  placeholder: t.clarifyPlaceholder,
-                  onChange: event => setClarify(current => ({...current, answer: event.target.value})),
-                }),
-                h('div', {style: {display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap'}},
-                  h('button', {type: 'button', style: styles.button(true), disabled: generating, onClick: () => generate(clarify.answer)}, generating ? t.generating : t.clarifySend),
-                  h('button', {type: 'button', style: styles.ghost, onClick: () => setClarify(current => ({...current, question: '', answer: ''}))}, t.clarifyCancel))) : null,
               catalog.error !== '' ? h('div', {style: {marginTop: 10, fontSize: 12, color: C.bad}}, catalog.error) : null),
 
             mode === 'new' ? h(Section, {title: t.packTitle},
@@ -1943,7 +2465,12 @@ window.__ModuleLoader__.load({
                     body: JSON.stringify({draft: null}),
                   }).catch(() => {})
                 },
-              }, t.reset)))))
+              }, t.reset)))),
+
+          qaDock,
+
+
+        ))
     }
 
     function LauncherIcon(owner = {}) {
