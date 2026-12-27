@@ -235,7 +235,7 @@ window.__ModuleLoader__.load({
     const KINDS = [
       ['unit', '单位'], ['order', '指令'], ['counter', '反制'], ['field', '场地'], ['hq', '总部'],
     ]
-    const RARITIES = [['standard', '普通'], ['limited', '受限'], ['special', '特殊'], ['elite', '精英']]
+    const RARITIES = [['standard', '普通'], ['limited', '受限'], ['special', '特殊'], ['elite', '精英'], ['abnormality', '异想体']]
     const CLASSES = [['infantry', '步兵'], ['tank', '坦克'], ['artillery', '炮兵'], ['fighter', '战斗机'], ['bomber', '轰炸机']]
 
     // 卡牌估值：数据来自《巢战词条计价函数手册》和《巢战价值模型（拟合版）》。

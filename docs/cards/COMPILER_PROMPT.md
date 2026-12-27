@@ -42,7 +42,7 @@ CardSpec 规则：
 - self不能用于order/counter或on_death/on_reveal。
 - 指令展开后只允许on_play且至少一个能力。反制展开后只允许on_reveal且至少一个能力；counter_trigger必填。builtin单位词条不能用于指令和反制。
 - counter_trigger及trigger_unit/cancel_action的精确规则见RULES_LANGUAGE_SUMMARY；counter的play_target=null，不能self/chosen。
-- rarity为standard/limited/special/elite，同名卡上限4/3/2/1；缺省普通。Blueprint提供的稀有度和反制触发条件不得改写。
+- rarity为standard/limited/special/elite/abnormality，同名卡上限4/3/2/1/1；缺省普通。Blueprint提供的稀有度和反制触发条件不得改写。
 - duration=end_of_turn指当前全局回合结束，不是下次轮到自己。
 - grant_keyword仅可授予已登记core.blitz/core.guard版本1；字段为keyword_id和keyword_version。不能动态授予模板词条。
 - summon只引用本牌tokens中的单位，召唤到support，不执行普通on_play，执行on_summon。create_card将任意类型衍生卡加入手牌，之后正常打出。衍生卡可有已登记词条、行动费、费用、部署/召唤/回合/阵亡/反制能力；类型和时机以RULES_LANGUAGE_SUMMARY为准，不能继续报告“只支持突击/守护、无额外效果”。

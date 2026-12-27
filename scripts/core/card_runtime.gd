@@ -17,6 +17,30 @@ static func builtin_keywords() -> Array[Dictionary]:
 		result.append(item)
 	return result
 
+## #224: one definition for a token several cards generate; a card names it with {"token_id","shared":{"id","version"}}.
+static var _shared_tokens: Array = []
+static func shared_tokens() -> Array:
+	if _shared_tokens.is_empty(): _shared_tokens = _normalized(JSON.parse_string(Contracts.SHARED_TOKENS_JSON))
+	return _shared_tokens
+
+static func _expand_shared_tokens(source: Dictionary) -> String:
+	if not source.get("tokens") is Array: return ""
+	for index in source.tokens.size():
+		var token: Variant = source.tokens[index]
+		if not token is Dictionary or not token.get("shared") is Dictionary: continue
+		var ref: Dictionary = token.shared
+		var found: Array = shared_tokens().filter(func(s): return s.id == ref.get("id") and s.version == ref.get("version"))
+		if found.is_empty(): return "共享衍生卡 %s@%s 不存在" % [ref.get("id",""), ref.get("version","")]
+		var body: Dictionary = token.duplicate(true)
+		body.erase("token_id")
+		body.erase("shared")
+		if not body.is_empty() and canonical(body) != canonical(found[0].token): return "共享衍生卡【%s】的内容须与共享库一致；只写 token_id 和 shared 即可" % found[0].token.name
+		var full: Dictionary = found[0].token.duplicate(true)
+		if token.has("token_id"): full["token_id"] = token.token_id
+		full["shared"] = ref
+		source.tokens[index] = full
+	return ""
+
 static func keyword_name(id: String) -> String:
 	var result := id
 	for definition in builtin_keywords():
@@ -210,6 +234,7 @@ static func validate_keyword(value: Dictionary) -> String:
 					if effect.op == "gain_hq_defense": high = 10
 					if effect.op == "scatter_damage": high = 30
 					if effect.op == "modify_kredit_slots": low = -3; high = 3
+					if effect.op == "evolve": low = 1; high = 10
 					if range_spec.minimum < low or range_spec.maximum > high:
 						return "参数全集超出操作范围 " + name
 			if effect.op in ["search_deck", "summon_from_deck"] and (not _plain(effect.card_name) or effect.card_name.is_empty() or effect.card_name != effect.card_name.strip_edges()):
@@ -230,7 +255,7 @@ static func validate_keyword(value: Dictionary) -> String:
 				return "死亡能力不能指向 self"
 			if (effect.get("target", "") == "trigger_unit" and not effect_trigger in ["on_reveal","own_unit_deployed","next_own_unit_deployed","enemy_unit_deployed","after_attacked","own_unit_moved","enemy_unit_moved","on_kill","on_attacked","on_damaged","on_stack_gained","after_attack","after_move","after_action","on_attack","own_unit_entered","enemy_unit_entered","own_unit_attacked_hq","enemy_unit_attacked_hq","own_unit_became_veteran","enemy_unit_became_veteran","on_veteran","own_unit_attacked","enemy_unit_attacked","own_unit_retreated","enemy_unit_retreated","own_unit_returned","enemy_unit_returned","on_leave","unit_attack_changed","own_token_unit_deployed","enemy_token_unit_deployed","own_token_unit_summoned","enemy_token_unit_summoned","next_own_unit_entered","next_own_unit_attacked_hq"]) or (effect.op == "cancel_action" and effect_trigger != "on_reveal"):
 				return "反制操作只能在 on_reveal 使用"
-			if effect.get("target", "") in ["chosen","adjacent_to_chosen","chosen_and_adjacent"] and not ability.trigger in ["on_play", "on_reveal", "on_death", "on_summon", "own_turn_start", "own_turn_end", "opponent_turn_start", "opponent_turn_end", "next_own_turn_start", "next_opponent_turn_start", "next_own_order_played","next_own_unit_deployed", "own_unit_deployed", "enemy_unit_deployed", "own_order_played", "enemy_order_played", "own_card_played", "enemy_card_played", "after_attacked","own_unit_moved","enemy_unit_moved","on_kill","on_attacked", "on_damaged", "on_stack_gained","after_attack","after_move","after_action","own_unit_died","enemy_unit_died","on_attack","own_unit_entered","enemy_unit_entered","own_unit_attacked_hq","enemy_unit_attacked_hq","own_unit_became_veteran","enemy_unit_became_veteran","on_veteran","own_unit_attacked","enemy_unit_attacked","own_unit_retreated","enemy_unit_retreated","own_unit_returned","enemy_unit_returned","on_leave","when_condition","on_activate","own_token_unit_deployed","enemy_token_unit_deployed","own_token_unit_summoned","enemy_token_unit_summoned","own_hq_damaged","enemy_hq_damaged","own_card_drawn","enemy_card_drawn","any_card_drawn","own_card_discarded","enemy_card_discarded","any_card_discarded"]:
+			if effect.get("target", "") in ["chosen","adjacent_to_chosen","chosen_and_adjacent"] and not ability.trigger in ["on_play", "on_reveal", "on_death", "on_summon", "own_turn_start", "own_turn_end", "opponent_turn_start", "opponent_turn_end", "next_own_turn_start", "next_opponent_turn_start", "next_own_order_played","next_own_unit_deployed", "own_unit_deployed", "enemy_unit_deployed", "own_order_played", "enemy_order_played", "own_card_played", "enemy_card_played", "after_attacked","own_unit_moved","enemy_unit_moved","on_kill","on_attacked", "on_damaged", "on_stack_gained","after_attack","after_move","after_action","own_unit_died","enemy_unit_died","on_attack","own_unit_entered","enemy_unit_entered","own_unit_attacked_hq","enemy_unit_attacked_hq","own_unit_became_veteran","enemy_unit_became_veteran","on_veteran","own_unit_attacked","enemy_unit_attacked","own_unit_retreated","enemy_unit_retreated","own_unit_returned","enemy_unit_returned","on_leave","when_condition","on_activate","own_token_unit_deployed","enemy_token_unit_deployed","own_token_unit_summoned","enemy_token_unit_summoned","own_hq_damaged","enemy_hq_damaged","own_card_drawn","enemy_card_drawn","any_card_drawn","own_card_discarded","enemy_card_discarded","any_card_discarded","own_card_developed","enemy_card_developed","any_card_developed"]:
 				return "chosen 只能用于部署、被召唤、阵亡或己方回合效果"
 	if total > 24 or used.size() != value.parameters.size():
 		return "模板操作超限或声明参数未使用"
@@ -359,9 +384,13 @@ static func _child_effect_lists(e: Dictionary) -> Array:
 ## #186: granting a registered standard.* / custom.* keyword expands its template here, the way a printed template
 ## keyword expands into abilities: every template ability must be on_play with self-targeted effects, which then
 ## act on the grant's target (with its unit_filter and duration). Core keywords stay ordinary grants.
+## A body's own abilities and, for a goal card, the reward it unlocks (#216).
+static func _body_abilities(body: Dictionary) -> Array:
+	return body.get("abilities", []) + body.get("goal", {}).get("reward", [])
+
 static func _inline_granted_keywords(expanded: Dictionary, registry: Dictionary, bindings: Dictionary) -> String:
 	for body in [expanded] + expanded.tokens:
-		for ability in body.get("abilities", []):
+		for ability in _body_abilities(body):
 			var error := _inline_keyword_list(ability.effects, registry, bindings)
 			if not error.is_empty(): return error
 	return ""
@@ -419,6 +448,8 @@ static func _effect_paths(effects: Array) -> Array:
 static func choice_text(option: Dictionary, definition: Dictionary, ability: Dictionary = {}) -> String:
 	var shell: Dictionary = definition.duplicate(true)
 	shell.keywords = []
+	for key in ["goal","rampage"]: shell.erase(key)
+	shell["branch"] = true
 	var a: Dictionary = ability.duplicate(true) if not ability.is_empty() else {"trigger":"on_play"}
 	a.effects = option.effects
 	if option.has("target"): a.target=option.target
@@ -457,8 +488,8 @@ static func _ability_target_error(ability: Dictionary) -> String:
 			var effect_trigger: String = scoped.trigger
 			if effect.op!="unit_limit" and effect.op!="modify_play_cost" and (not effect.op in ["modify_stats","modify_operation_cost","modify_stacks","grant_keyword","modify_incoming_damage"] or not effect.get("target","") in ["self","all_units","all_friendly_units","all_other_friendly_units","all_enemy_units","adjacent_to_self","own_hq","enemy_hq"] or effect.get("duration","") != "battle" or effect.op=="grant_keyword" and not effect.keyword_id in ["core.guard","core.blitz","core.fury","core.immune"]): return "场地持续效果仅支持群体固定攻防、行动费和重甲变化"
 
-	if ability.has("target") and (not ability.trigger in ["on_play","on_reveal","on_death","on_summon","own_turn_start","own_turn_end","opponent_turn_start","opponent_turn_end","next_own_turn_start","next_opponent_turn_start","next_own_order_played","next_own_unit_deployed","own_unit_deployed","enemy_unit_deployed","own_order_played","enemy_order_played","own_card_played","enemy_card_played","after_attacked","own_unit_moved","enemy_unit_moved","on_kill","on_attacked","on_damaged","on_stack_gained","after_attack","after_move","after_action","own_unit_died","enemy_unit_died","on_attack","own_unit_entered","enemy_unit_entered","own_unit_attacked_hq","enemy_unit_attacked_hq","own_unit_became_veteran","enemy_unit_became_veteran","on_veteran","own_unit_attacked","enemy_unit_attacked","own_unit_retreated","enemy_unit_retreated","own_unit_returned","enemy_unit_returned","on_leave","when_condition","on_activate","own_token_unit_deployed","enemy_token_unit_deployed","own_token_unit_summoned","enemy_token_unit_summoned","own_hq_damaged","enemy_hq_damaged","own_card_drawn","enemy_card_drawn","any_card_drawn","own_card_discarded","enemy_card_discarded","any_card_discarded"] or not chosen): return "效果组 target 须与可选择时机的 chosen 配对"
-	if ability.trigger in ["on_reveal","on_death","on_summon","own_turn_start","own_turn_end","opponent_turn_start","opponent_turn_end","next_own_turn_start","next_opponent_turn_start","next_own_order_played","next_own_unit_deployed","own_unit_deployed","enemy_unit_deployed","own_order_played","enemy_order_played","own_card_played","enemy_card_played","after_attacked","own_unit_moved","enemy_unit_moved","on_kill","on_attacked","on_damaged","on_stack_gained","after_attack","after_move","after_action","own_unit_died","enemy_unit_died","on_attack","own_unit_entered","enemy_unit_entered","own_unit_attacked_hq","enemy_unit_attacked_hq","own_unit_became_veteran","enemy_unit_became_veteran","on_veteran","own_unit_attacked","enemy_unit_attacked","own_unit_retreated","enemy_unit_retreated","own_unit_returned","enemy_unit_returned","on_leave","when_condition","on_activate","own_token_unit_deployed","enemy_token_unit_deployed","own_token_unit_summoned","enemy_token_unit_summoned","own_hq_damaged","enemy_hq_damaged","own_card_drawn","enemy_card_drawn","any_card_drawn","own_card_discarded","enemy_card_discarded","any_card_discarded"] and chosen and not ability.has("target"): return "延后触发的 chosen 需要效果组 target"
+	if ability.has("target") and (not ability.trigger in ["on_play","on_reveal","on_death","on_summon","own_turn_start","own_turn_end","opponent_turn_start","opponent_turn_end","next_own_turn_start","next_opponent_turn_start","next_own_order_played","next_own_unit_deployed","own_unit_deployed","enemy_unit_deployed","own_order_played","enemy_order_played","own_card_played","enemy_card_played","after_attacked","own_unit_moved","enemy_unit_moved","on_kill","on_attacked","on_damaged","on_stack_gained","after_attack","after_move","after_action","own_unit_died","enemy_unit_died","on_attack","own_unit_entered","enemy_unit_entered","own_unit_attacked_hq","enemy_unit_attacked_hq","own_unit_became_veteran","enemy_unit_became_veteran","on_veteran","own_unit_attacked","enemy_unit_attacked","own_unit_retreated","enemy_unit_retreated","own_unit_returned","enemy_unit_returned","on_leave","when_condition","on_activate","own_token_unit_deployed","enemy_token_unit_deployed","own_token_unit_summoned","enemy_token_unit_summoned","own_hq_damaged","enemy_hq_damaged","own_card_drawn","enemy_card_drawn","any_card_drawn","own_card_discarded","enemy_card_discarded","any_card_discarded","own_card_developed","enemy_card_developed","any_card_developed"] or not chosen): return "效果组 target 须与可选择时机的 chosen 配对"
+	if ability.trigger in ["on_reveal","on_death","on_summon","own_turn_start","own_turn_end","opponent_turn_start","opponent_turn_end","next_own_turn_start","next_opponent_turn_start","next_own_order_played","next_own_unit_deployed","own_unit_deployed","enemy_unit_deployed","own_order_played","enemy_order_played","own_card_played","enemy_card_played","after_attacked","own_unit_moved","enemy_unit_moved","on_kill","on_attacked","on_damaged","on_stack_gained","after_attack","after_move","after_action","own_unit_died","enemy_unit_died","on_attack","own_unit_entered","enemy_unit_entered","own_unit_attacked_hq","enemy_unit_attacked_hq","own_unit_became_veteran","enemy_unit_became_veteran","on_veteran","own_unit_attacked","enemy_unit_attacked","own_unit_retreated","enemy_unit_retreated","own_unit_returned","enemy_unit_returned","on_leave","when_condition","on_activate","own_token_unit_deployed","enemy_token_unit_deployed","own_token_unit_summoned","enemy_token_unit_summoned","own_hq_damaged","enemy_hq_damaged","own_card_drawn","enemy_card_drawn","any_card_drawn","own_card_discarded","enemy_card_discarded","any_card_discarded","own_card_developed","enemy_card_developed","any_card_developed"] and chosen and not ability.has("target"): return "延后触发的 chosen 需要效果组 target"
 	return ""
 
 static func _can_be_zero(value: Variant, params: Dictionary) -> bool:
@@ -487,6 +518,8 @@ static func compile_card(definition: Dictionary, keyword_definitions: Array) -> 
 	if not _safe_json(definition):
 		return _failure("卡牌包含非 JSON 类型、非整数或嵌套过深")
 	var source: Dictionary = _normalized(definition)
+	var shared_error := _expand_shared_tokens(source)
+	if not shared_error.is_empty(): return _failure(shared_error)
 	if canonical(source).to_utf8_buffer().size() > 16384:
 		return _failure("卡牌定义超过 16 KiB")
 	if _card_schema.is_empty():
@@ -575,8 +608,18 @@ static func compile_card(definition: Dictionary, keyword_definitions: Array) -> 
 		if token_ids.has(token.token_id): return _failure("token_id 重复")
 		if not _plain(token.get("flavor_text", ""), true) or not _plain(token.get("display_text",""),true): return _failure("衍生卡说明包含控制字符")
 		token_ids[token.token_id] = token
+	var form_error := _form_error(expanded)
+	if not form_error.is_empty(): return _failure(form_error)
 	var bodies: Array = [expanded]
 	bodies.append_array(expanded.tokens)
+	# #216: a goal counts one headquarters event; its reward listens like a headquarters for the rest of the match.
+	if expanded.has("goal"):
+		var goal: Dictionary = expanded.goal
+		if expanded.kind != "order" or int(expanded.cost) != 1 or expanded.get("rarity") != "elite": return _failure("目标卡固定为 1 费的金色指令（kind: order，cost: 1，rarity: elite）")
+		var counted := {"trigger":goal.trigger,"effects":[{"op":"draw","player":"owner","amount":1}]}
+		if goal.has("premise"): counted["premise"] = goal.premise
+		bodies.append({"kind":"hq","token_id":"#goal","draw_rule":{"base":1},"abilities":[counted],"tokens":expanded.tokens})
+		bodies.append({"kind":"hq","token_id":"#reward","draw_rule":{"base":1},"abilities":goal.reward,"tokens":expanded.tokens})
 	var edges := {}
 	var total := 0
 	for body in bodies:
@@ -605,7 +648,7 @@ static func compile_card(definition: Dictionary, keyword_definitions: Array) -> 
 			if not target_error.is_empty(): return _failure(target_error)
 			if not body.get("kind","unit") in ["unit","field","hq"] and ability.trigger == "while_active": return _failure("此时机仅用于场地卡")
 			if body.get("kind","unit") == "field":
-				if not ability.trigger in ["on_play","while_active","own_turn_start","own_turn_end","opponent_turn_start","opponent_turn_end","own_unit_died","enemy_unit_died","own_card_drawn","enemy_card_drawn","any_card_drawn","own_card_discarded","enemy_card_discarded","any_card_discarded"]: return _failure("场地支持登场、回合时机、单位阵亡、抽牌弃牌和持续效果")
+				if not ability.trigger in ["on_play","while_active","own_turn_start","own_turn_end","opponent_turn_start","opponent_turn_end","own_unit_died","enemy_unit_died","own_card_drawn","enemy_card_drawn","any_card_drawn","own_card_discarded","enemy_card_discarded","any_card_discarded","own_card_developed","enemy_card_developed","any_card_developed"]: return _failure("场地支持登场、回合时机、单位阵亡、抽牌弃牌和持续效果")
 				if ability.has("target") and ability.target.get("timing","deploy") != "trigger": return _failure("场地请使用触发时选择目标")
 			if body.get("kind", "unit") == "counter" and ability.trigger != "on_reveal":
 				return _failure("反制只能使用 on_reveal")
@@ -629,7 +672,7 @@ static func compile_card(definition: Dictionary, keyword_definitions: Array) -> 
 				if effect.op == "cancel_action" and (effect_trigger != "on_reveal" or not _counter_all(body, ["enemy_order_played","enemy_hq_attacked","enemy_unit_attacked","order_played","unit_attacks","unit_attacked"])):
 					return _failure("取消行动仅用于指令或总部攻击反制")
 				if effect in _unbound_effects(ability.effects) and _effect_chooses(effect):
-					if not ability.trigger in ["on_play", "on_reveal", "on_death", "on_summon", "own_turn_start", "own_turn_end", "opponent_turn_start", "opponent_turn_end", "next_own_turn_start", "next_opponent_turn_start", "next_own_order_played","next_own_unit_deployed", "own_unit_deployed", "enemy_unit_deployed", "own_order_played", "enemy_order_played", "own_card_played", "enemy_card_played", "after_attacked","own_unit_moved","enemy_unit_moved","on_kill","on_attacked", "on_damaged", "on_stack_gained","after_attack","after_move","after_action","own_unit_died","enemy_unit_died","on_attack","own_unit_entered","enemy_unit_entered","own_unit_attacked_hq","enemy_unit_attacked_hq","own_unit_became_veteran","enemy_unit_became_veteran","on_veteran","own_unit_attacked","enemy_unit_attacked","own_unit_retreated","enemy_unit_retreated","own_unit_returned","enemy_unit_returned","on_leave","when_condition","on_activate","own_token_unit_deployed","enemy_token_unit_deployed","own_token_unit_summoned","enemy_token_unit_summoned","own_hq_damaged","enemy_hq_damaged","own_card_drawn","enemy_card_drawn","any_card_drawn","own_card_discarded","enemy_card_discarded","any_card_discarded"]:
+					if not ability.trigger in ["on_play", "on_reveal", "on_death", "on_summon", "own_turn_start", "own_turn_end", "opponent_turn_start", "opponent_turn_end", "next_own_turn_start", "next_opponent_turn_start", "next_own_order_played","next_own_unit_deployed", "own_unit_deployed", "enemy_unit_deployed", "own_order_played", "enemy_order_played", "own_card_played", "enemy_card_played", "after_attacked","own_unit_moved","enemy_unit_moved","on_kill","on_attacked", "on_damaged", "on_stack_gained","after_attack","after_move","after_action","own_unit_died","enemy_unit_died","on_attack","own_unit_entered","enemy_unit_entered","own_unit_attacked_hq","enemy_unit_attacked_hq","own_unit_became_veteran","enemy_unit_became_veteran","on_veteran","own_unit_attacked","enemy_unit_attacked","own_unit_retreated","enemy_unit_retreated","own_unit_returned","enemy_unit_returned","on_leave","when_condition","on_activate","own_token_unit_deployed","enemy_token_unit_deployed","own_token_unit_summoned","enemy_token_unit_summoned","own_hq_damaged","enemy_hq_damaged","own_card_drawn","enemy_card_drawn","any_card_drawn","own_card_discarded","enemy_card_discarded","any_card_discarded","own_card_developed","enemy_card_developed","any_card_developed"]:
 						return _failure("chosen 只能用于部署、被召唤、阵亡或己方回合效果")
 					if ability.trigger == "on_play" and not ability.has("target"): uses_chosen = true
 				if effect.get("amount") is Dictionary and effect.amount.get("stat") == "source_base_health" and body.get("kind", "unit") != "unit":
@@ -643,6 +686,9 @@ static func compile_card(definition: Dictionary, keyword_definitions: Array) -> 
 				if effect.op == "modify_kredit_slots" and effect.amount == 0: return _failure("资源槽变化不能为零")
 				var counter_error := _player_counter_error(effect)
 				if not counter_error.is_empty(): return _failure(counter_error)
+				if effect.op == "evolve":
+					var evolved: Dictionary = ability.get("target",body.get("play_target",{}) if body.get("play_target") != null else {})
+					if evolved.get("side") != "ally" or evolved.get("include_hq",false): return _failure("进化只能选择友方单位")
 				if effect.op == "breach":
 					if effect.has("token_id") == effect.has("pool"): return _failure("收容失效需要且只能填写 token_id 或 pool 之一")
 					if effect.has("token_id"):
@@ -686,9 +732,9 @@ static func compile_card(definition: Dictionary, keyword_definitions: Array) -> 
 						return _failure("动态授予词条未登记")
 					bindings[identity] = {"id": effect.keyword_id, "version": effect.keyword_version, "definition_hash": sha(registry[identity])}
 		if uses_chosen != (body.get("play_target") != null): return _failure("chosen 与 play_target 必须成对出现")
-		if count > 24 or (not body.get("kind", "unit") in ["unit","field","hq"] and body.get("abilities", []).is_empty()): return _failure("能力数量超限或指令没有效果")
+		if count > 24 or (not body.get("kind", "unit") in ["unit","field","hq"] and body.get("abilities", []).is_empty() and not body.has("goal")): return _failure("能力数量超限或指令没有效果")
 		edges[body.get("token_id", "")] = used_tokens.keys()
-		total += count
+		if body.get("token_id","") != "#goal": total += count
 	var reachable := {}
 	var pending: Array = edges[""].duplicate()
 	while not pending.is_empty():
@@ -719,6 +765,33 @@ static func _player_counter_error(effect: Dictionary) -> String:
 		if branch.has("premise") and (not _premise_names_valid(branch.premise) or _premise_nodes(branch.premise) > 24): return "归零分支的条件无效"
 		for inner in walk_effects(branch.effects):
 			if inner.op == "modify_player_counter" and inner.has("at_zero"): return "归零分支里不能再写归零效果"
+	return ""
+
+## #209 #222: rules about the whole card: which forms switch_form can reach, and what evolve can turn a unit into.
+static func _form_error(d: Dictionary) -> String:
+	var form: Dictionary = d.get("abnormality", {})
+	if not form.is_empty():
+		if d.get("rarity") != "abnormality" or d.kind == "hq": return "双形态仅用于稀有度为异想体的单位、指令、反制或场地"
+		if d.has("veteran"): return "双形态卡不能同时设置老兵形态"
+		if not d.tokens.any(func(t): return t.token_id == form.breach_token): return "出逃形态须引用已定义的衍生卡"
+	for index in d.tokens.size() + 1:
+		var main: bool = index == 0
+		var body: Dictionary = d if main else d.tokens[index - 1]
+		var kind: String = body.get("kind", "unit")
+		for ability in _body_abilities(body):
+			for scoped in _scoped_effects(ability.effects, ability.trigger):
+				var e: Dictionary = scoped.effect
+				if e.op == "evolve" and not d.tokens.any(func(t): return t.get("kind","unit") == "unit" and t.has("cost")): return "进化需要至少一张写明费用的衍生单位作为产物"
+				if e.op != "switch_form": continue
+				if scoped.trigger in ["on_death","on_leave","while_active"] or kind == "hq": return "切换形态需要这张卡仍在场上或正在结算"
+				if e.to == "breach":
+					if not main or form.is_empty(): return "切换为出逃形态仅用于写了 abnormality 的异想体卡本体"
+					if e.has("token_id") and not d.tokens.any(func(t): return t.token_id == e.token_id): return "出逃形态须引用已定义的衍生卡"
+					if kind in ["order","counter"] and scoped.trigger != ("on_play" if kind == "order" else "on_reveal"): return "指令和反制只能在自身结算时切换形态"
+				else:
+					if e.has("token_id") or e.has("spare_prefix"): return "切换回收容形态不填写 token_id 和 spare_prefix"
+					if d.get("rarity") != "abnormality" or main and (not form.is_empty() or d.get("deck_building") != "generated_only"): return "切换回收容形态仅用于异想体的出逃形态"
+					if not kind in ["unit","field"]: return "出逃形态为指令或反制时，请用 return_on_leave 决定去向"
 	return ""
 
 ## 0.18.0: level style needs a level; rampage is for units and names a defined token.
@@ -948,7 +1021,7 @@ static func rules_text(card: Dictionary) -> String:
 	if definition.has("cost_reduction"):
 		if definition.cost_reduction.has("per_draw"): lines.append("在手牌中每抽一张牌，本卡费用减少%d（最低0）" % int(definition.cost_reduction.amount))
 		else: lines.append("本卡费用减少%s×%d（最低0，出牌前计算）" % [count_text(definition.cost_reduction.per_unit),int(definition.cost_reduction.amount)])
-	var triggers := {"own_card_drawn":"己方抽到一张牌后","enemy_card_drawn":"敌方抽到一张牌后","any_card_drawn":"任意一方抽到一张牌后","own_card_discarded":"己方弃掉一张牌后","enemy_card_discarded":"敌方弃掉一张牌后","any_card_discarded":"任意一方弃掉一张牌后","own_token_unit_deployed":"己方部署其他衍生单位后","enemy_token_unit_deployed":"敌方部署衍生单位后","own_token_unit_summoned":"己方召唤其他衍生单位后","enemy_token_unit_summoned":"敌方召唤衍生单位后","own_hq_damaged":"己方总部受到伤害后","enemy_hq_damaged":"敌方总部受到伤害后","own_accident_resolved":"己方记录事故成果时","own_counter_returned":"己方伏置的反制未触发、返回手牌时","own_kredit_slot_gained":"己方因效果获得资源槽后","enemy_kredit_slot_gained":"敌方因效果获得资源槽后","own_counter_triggered":"己方反制结算后","any_counter_triggered":"任意一方反制结算后","unit_attack_changed":"单位攻击力变化时","on_activate":"主动","own_card_played":"己方打出卡牌后","enemy_card_played":"敌方打出卡牌后","on_keyword_lost":"失去词条时","on_kill":"消灭敌方单位后","after_attacked":"受到攻击后","own_unit_moved":"友方单位移动到前线后","enemy_unit_moved":"敌方单位移动到前线后","when_condition":"满足条件时","own_unit_attacked":"友方单位攻击后","enemy_unit_attacked":"敌方单位攻击后","own_unit_retreated":"友方单位撤退后","enemy_unit_retreated":"敌方单位撤退后","own_unit_returned":"友方单位回手后","enemy_unit_returned":"敌方单位回手后","on_leave":"离场时","on_veteran":"升为老兵时","own_unit_became_veteran":"友方单位升为老兵时","enemy_unit_became_veteran":"敌方单位升为老兵时","on_attack":"主动攻击时","own_unit_entered":"友方单位入场时","enemy_unit_entered":"敌方单位入场时","own_unit_attacked_hq":"友方单位攻击敌方总部后","enemy_unit_attacked_hq":"敌方单位攻击己方总部后","next_own_unit_deployed":"下一次己方部署单位后","after_attack":"主动攻击完成后","after_move":"移动完成后","after_action":"主动行动完成后","own_unit_died":"友方单位阵亡时","enemy_unit_died":"敌方单位阵亡时","on_stack_gained":"获得层数后","own_unit_deployed":"己方部署其他单位后","enemy_unit_deployed":"敌方部署单位后","own_order_played":"己方指令结算后","enemy_order_played":"敌方指令结算后","on_attacked":"受到主动攻击时","on_damaged":"受到伤害后","next_own_turn_start":"己方下回合开始","next_opponent_turn_start":"敌方下回合开始","next_own_order_played":"下一张己方指令结算后","while_active":"在场期间","opponent_turn_start":"对方回合开始","opponent_turn_end":"对方回合结束","on_summon":"被召唤时", "on_reveal": "触发时", "on_play": "部署时" if definition.get("kind","unit") == "unit" else "生效时" if definition.get("kind") == "field" else "使用时", "own_turn_start": "己方回合开始", "own_turn_end": "己方回合结束", "on_death": "阵亡"}
+	var triggers := {"own_card_drawn":"己方抽到一张牌后","enemy_card_drawn":"敌方抽到一张牌后","any_card_drawn":"任意一方抽到一张牌后","own_card_discarded":"己方弃掉一张牌后","enemy_card_discarded":"敌方弃掉一张牌后","any_card_discarded":"任意一方弃掉一张牌后","own_card_developed":"己方开发后","enemy_card_developed":"敌方开发后","any_card_developed":"任意一方开发后","own_token_unit_deployed":"己方部署其他衍生单位后","enemy_token_unit_deployed":"敌方部署衍生单位后","own_token_unit_summoned":"己方召唤其他衍生单位后","enemy_token_unit_summoned":"敌方召唤衍生单位后","own_hq_damaged":"己方总部受到伤害后","enemy_hq_damaged":"敌方总部受到伤害后","own_accident_resolved":"己方记录事故成果时","own_counter_returned":"己方伏置的反制未触发、返回手牌时","own_kredit_slot_gained":"己方因效果获得资源槽后","enemy_kredit_slot_gained":"敌方因效果获得资源槽后","own_counter_triggered":"己方反制结算后","any_counter_triggered":"任意一方反制结算后","unit_attack_changed":"单位攻击力变化时","on_activate":"主动","own_card_played":"己方打出卡牌后","enemy_card_played":"敌方打出卡牌后","on_keyword_lost":"失去词条时","on_kill":"消灭敌方单位后","after_attacked":"受到攻击后","own_unit_moved":"友方单位移动到前线后","enemy_unit_moved":"敌方单位移动到前线后","when_condition":"满足条件时","own_unit_attacked":"友方单位攻击后","enemy_unit_attacked":"敌方单位攻击后","own_unit_retreated":"友方单位撤退后","enemy_unit_retreated":"敌方单位撤退后","own_unit_returned":"友方单位回手后","enemy_unit_returned":"敌方单位回手后","on_leave":"离场时","on_veteran":"升为老兵时","own_unit_became_veteran":"友方单位升为老兵时","enemy_unit_became_veteran":"敌方单位升为老兵时","on_attack":"主动攻击时","own_unit_entered":"友方单位入场时","enemy_unit_entered":"敌方单位入场时","own_unit_attacked_hq":"友方单位攻击敌方总部后","enemy_unit_attacked_hq":"敌方单位攻击己方总部后","next_own_unit_deployed":"下一次己方部署单位后","after_attack":"主动攻击完成后","after_move":"移动完成后","after_action":"主动行动完成后","own_unit_died":"友方单位阵亡时","enemy_unit_died":"敌方单位阵亡时","on_stack_gained":"获得层数后","own_unit_deployed":"己方部署其他单位后","enemy_unit_deployed":"敌方部署单位后","own_order_played":"己方指令结算后","enemy_order_played":"敌方指令结算后","on_attacked":"受到主动攻击时","on_damaged":"受到伤害后","next_own_turn_start":"己方下回合开始","next_opponent_turn_start":"敌方下回合开始","next_own_order_played":"下一张己方指令结算后","while_active":"在场期间","opponent_turn_start":"对方回合开始","opponent_turn_end":"对方回合结束","on_summon":"被召唤时", "on_reveal": "触发时", "on_play": "部署时" if definition.get("kind","unit") == "unit" else "生效时" if definition.get("kind") == "field" else "使用时", "own_turn_start": "己方回合开始", "own_turn_end": "己方回合结束", "on_death": "阵亡"}
 	if definition.has("damage_bonuses"): lines.append("效果伤害："+_bonus_text(definition.damage_bonuses)+"。")
 	var targets := {"summoned":"刚召唤的单位","all_other_friendly_units":"其他友方单位","self_and_trigger":"自身与触发单位","trigger_and_adjacent":"触发单位及其相邻单位","adjacent_to_trigger":"触发单位相邻单位","random_enemy_target":"随机敌方目标","random_friendly_target":"随机友方目标","all_units":"双方所有单位","creator":"生成本卡的单位","attack_target":"攻击目标","effect_target":"受影响单位","chosen_and_adjacent":"所选单位及其左右相邻单位","adjacent_to_self":"自身左右相邻单位","adjacent_to_chosen":"所选单位左右相邻单位","trigger_unit": "触发单位", "self": "自身", "chosen": "所选单位", "own_hq": "己方总部", "enemy_hq": "敌方总部", "all_friendly_units": "所有友方单位", "all_enemy_units": "所有敌方单位", "random_friendly_unit": "随机友方单位", "random_enemy_unit": "随机敌方单位"}
 	if definition.get("play_target") is Dictionary:
@@ -965,6 +1038,7 @@ static func rules_text(card: Dictionary) -> String:
 		var values := PackedStringArray()
 		for value in keyword.get("params",{}).values(): values.append(str(int(value)) if _integer(value) else str(value))
 		lines.append(keyword_name(keyword.id) + (" " + "/".join(values) if not values.is_empty() else ""))
+	if definition.has("abnormality") and not definition.get("branch",false): lines.append("双形态：出逃形态为【%s】，离场后%s" % [_token_name(definition,definition.abnormality.breach_token),"以收容形态回到手牌" if definition.abnormality.get("return_on_leave")=="contain" else "进入弃牌区"])
 	if definition.has("rampage"): lines.append(rampage_text(definition))
 	for ability in definition.get("abilities", []):
 		var effects := PackedStringArray()
@@ -1013,6 +1087,9 @@ static func rules_text(card: Dictionary) -> String:
 					effects.append(text)
 				"set_player_counter": effects.append("%s「%s」计数器设为%d" % ["己方" if effect.player=="owner" else "敌方", effect.counter, int(effect.amount)])
 				"breach": effects.append(breach_text(effect, definition))
+				"evolve": effects.append("将%s进化为本卡衍生卡中卡面费用高%d的随机单位（没有对应产物的单位不能选择）%s%s" % [target,int(effect.cost_delta),"（继承永久强化）" if effect.get("inherit")=="permanent" else "","（保留已受伤害和本回合行动）" if effect.get("keep_state",false) else ""])
+				"queue_counters": effects.append("从己方牌库随机将至多%d张反制移入持续反制队列（本局费用变为0；每个己方回合结束时自动伏置，未触发则留在队列）" % int(effect.amount))
+				"switch_form": effects.append("切换为出逃形态【%s】" % _token_name(definition,effect.get("token_id",definition.get("abnormality",{}).get("breach_token",""))) if effect.to=="breach" else "切换回收容形态")
 				"prepare_counter": effects.append("使敌方下一张指令无效"+("（自身在场期间）" if effect.duration=="battle" else "（本回合）" if effect.duration=="end_of_turn" else ""))
 				"if_drawn": effects.append("若本组抽到的牌%s为%s%s，%s" % ["全部" if effect.match=="all" else "至少一张",("偶" if effect.parity=="even" else "奇")+"数费用" if effect.has("parity") else "",("的" if effect.has("parity") else "")+_played_card_filter_text(effect.filter) if effect.has("filter") else "",choice_text({"effects":effect.effects},definition,ability)])
 				"choose_effect":
@@ -1145,7 +1222,23 @@ static func rules_text(card: Dictionary) -> String:
 					if names.size() > 1: effects.append("在%s随机召唤%d个%s之一" % [place, effect.amount, "或".join(names)])
 					else: effects.append("在%s召唤%d个%s" % [place, effect.amount, names[0]])
 		lines.append(("手牌中，" if ability.get("zone")=="hand" else "")+("场地生效期间" if ability.trigger=="while_active" and definition.get("kind")=="field" else ("%s第%d个后续回合开始" % ["己方" if ability.trigger=="next_own_turn_start" else "敌方",ability.after_turns]) if int(ability.get("after_turns",1))>1 else ("失去"+keyword_name(ability.keyword_id)+"时" if ability.trigger=="on_keyword_lost" else attack_change_text(ability.get("event_filter")) if ability.trigger=="unit_attack_changed" else str(triggers[ability.trigger])).replace("友方单位","自身" if ability.get("event_scope")=="self" else "其他友方单位" if ability.get("event_scope")=="other" else "友方单位")) + ("（%s）" % ability.stack if ability.trigger=="on_stack_gained" else "") + ("（第%d次）" % ability.occurrence if ability.has("occurrence") else "") + ("（每累计损失%d防御）" % int(ability.damage_step) if ability.has("damage_step") else "") + ("（%s最多%d次）" % ["每回合" if ability.get("limit_scope")=="turn" else "",int(ability.limit)] if ability.has("limit") else "") + "：" + ("若" + _event_premise_text(ability) + "，则" if ability.has("premise") else "") + ("重复%s次（次数先锁定）：" % (count_text(ability.repeat.count_units) if ability.repeat is Dictionary else str(ability.repeat)) if ability.has("repeat") else "") + "；".join(effects))
+	if definition.has("goal"): lines.append(_goal_text(definition,triggers))
 	return _compact_rules("\n".join(lines)) if not lines.is_empty() else "无额外能力"
+
+static func _token_name(d: Dictionary, id: String) -> String:
+	for token in d.get("tokens",[]):
+		if token.token_id == id: return token.name
+	return id
+
+## #216: what a goal card counts, and what it unlocks.
+static func _goal_text(d: Dictionary, triggers: Dictionary) -> String:
+	var goal: Dictionary = d.goal
+	var when: String = triggers.get(goal.trigger,goal.trigger)
+	if goal.has("premise"): when += "，若" + _event_premise_text(goal)
+	var shell: Dictionary = d.duplicate(true)
+	for key in ["goal","rampage","cost_reduction","cost_override","cost_surcharge","damage_bonuses"]: shell.erase(key)
+	shell.merge({"branch":true,"keywords":[],"play_target":null,"abilities":goal.reward},true)
+	return "目标：%s，计1次；累计%d次后完成（从本牌结算后开始计数）\n完成奖励（本局永久）：\n%s" % [when,int(goal.count),rules_text(shell)]
 
 static func _premise_nodes(p: Dictionary, depth: int = 1) -> int:
 	if depth > 4: return 1000
@@ -1177,7 +1270,7 @@ static func _premise_unit_queries(p: Dictionary) -> Array:
 
 ## event_card is the card played, or (#226 #227) the one drawn, thrown away or put into the discard pile.
 static func _event_premise_text(ability: Dictionary) -> String:
-	var verb := "抽到的牌为" if str(ability.trigger).ends_with("_card_drawn") else "弃掉的牌为" if str(ability.trigger).ends_with("_card_discarded") else "事件中的牌为" if ability.trigger=="on_reveal" else "打出的牌为"
+	var verb := "抽到的牌为" if str(ability.trigger).ends_with("_card_drawn") else "弃掉的牌为" if str(ability.trigger).ends_with("_card_discarded") else "开发的牌为" if str(ability.trigger).ends_with("_card_developed") else "事件中的牌为" if ability.trigger=="on_reveal" else "打出的牌为"
 	return premise_text(ability.premise).replace("打出的牌为",verb)
 
 static func premise_text(p: Dictionary) -> String:
@@ -1281,7 +1374,7 @@ static func _extended_error(a: Dictionary, body: Dictionary = {}) -> String:
 
 	if a.trigger == "when_condition" and not body.is_empty() and body.get("kind","unit") != "unit": return "满足条件时仅用于在场单位"
 	if a.trigger=="on_leave" and (a.has("occurrence") or a.has("limit") or a.has("limit_scope")): return "离场时仅触发一次，不设置次数限制"
-	if a.has("occurrence") and not a.trigger in ["own_unit_attacked", "enemy_unit_attacked", "own_unit_retreated", "enemy_unit_retreated", "own_unit_returned", "enemy_unit_returned", "own_unit_deployed", "enemy_unit_deployed", "own_order_played", "enemy_order_played", "own_card_played", "enemy_card_played", "after_attacked","own_unit_moved","enemy_unit_moved","on_kill","on_attacked", "on_damaged", "on_stack_gained", "after_attack", "after_move", "after_action", "own_unit_died", "enemy_unit_died", "on_attack", "own_unit_entered", "enemy_unit_entered", "own_unit_attacked_hq", "enemy_unit_attacked_hq", "own_unit_became_veteran", "enemy_unit_became_veteran", "on_veteran", "on_leave","own_token_unit_deployed","enemy_token_unit_deployed","own_token_unit_summoned","enemy_token_unit_summoned","own_hq_damaged","enemy_hq_damaged","own_card_drawn","enemy_card_drawn","any_card_drawn","own_card_discarded","enemy_card_discarded","any_card_discarded"]: return "第几次仅用于事件监听"
+	if a.has("occurrence") and not a.trigger in ["own_unit_attacked", "enemy_unit_attacked", "own_unit_retreated", "enemy_unit_retreated", "own_unit_returned", "enemy_unit_returned", "own_unit_deployed", "enemy_unit_deployed", "own_order_played", "enemy_order_played", "own_card_played", "enemy_card_played", "after_attacked","own_unit_moved","enemy_unit_moved","on_kill","on_attacked", "on_damaged", "on_stack_gained", "after_attack", "after_move", "after_action", "own_unit_died", "enemy_unit_died", "on_attack", "own_unit_entered", "enemy_unit_entered", "own_unit_attacked_hq", "enemy_unit_attacked_hq", "own_unit_became_veteran", "enemy_unit_became_veteran", "on_veteran", "on_leave","own_token_unit_deployed","enemy_token_unit_deployed","own_token_unit_summoned","enemy_token_unit_summoned","own_hq_damaged","enemy_hq_damaged","own_card_drawn","enemy_card_drawn","any_card_drawn","own_card_discarded","enemy_card_discarded","any_card_discarded","own_card_developed","enemy_card_developed","any_card_developed"]: return "第几次仅用于事件监听"
 	if a.has("limit_scope") and not a.has("limit"): return "每回合次数限制须填写次数"
 	if str(a.get("premise",{})).contains("destroyed_by") and not a.trigger in ["on_death","own_unit_died","enemy_unit_died"]: return "死因前提只能用于阵亡"
 	if str(a.get("premise",{})).contains("source_destroyed_count") and not a.trigger in ["on_play","after_attack","after_action"]: return "该时机没有本次消灭数"
@@ -1340,7 +1433,7 @@ static func _extended_error(a: Dictionary, body: Dictionary = {}) -> String:
 		if a.trigger == "while_active": return "持续光环不能重复结算"
 		if a.repeat is Dictionary and not _count_names_valid(a.repeat.count_units): return "单位名称筛选不能含首尾空格或控制字符"
 	if body.get("kind") == "hq":
-		if not a.trigger in ["while_active","own_turn_start","own_turn_end","opponent_turn_start","opponent_turn_end","own_unit_deployed","enemy_unit_deployed","own_order_played","enemy_order_played","own_card_played","enemy_card_played","own_counter_triggered","own_counter_returned","own_kredit_slot_gained","own_accident_resolved","enemy_kredit_slot_gained","own_unit_died","enemy_unit_died","on_attack","own_unit_entered","enemy_unit_entered","own_unit_attacked_hq","enemy_unit_attacked_hq","own_unit_became_veteran","enemy_unit_became_veteran","on_veteran","own_unit_attacked","enemy_unit_attacked","own_unit_retreated","enemy_unit_retreated","own_unit_returned","enemy_unit_returned","on_leave","own_token_unit_deployed","enemy_token_unit_deployed","own_token_unit_summoned","enemy_token_unit_summoned","own_hq_damaged","enemy_hq_damaged","own_card_drawn","enemy_card_drawn","any_card_drawn","own_card_discarded","enemy_card_discarded","any_card_discarded"]: return "总部时机无效"
+		if not a.trigger in ["while_active","own_turn_start","own_turn_end","opponent_turn_start","opponent_turn_end","own_unit_deployed","enemy_unit_deployed","own_order_played","enemy_order_played","own_card_played","enemy_card_played","own_counter_triggered","own_counter_returned","own_kredit_slot_gained","own_accident_resolved","enemy_kredit_slot_gained","own_unit_died","enemy_unit_died","on_attack","own_unit_entered","enemy_unit_entered","own_unit_attacked_hq","enemy_unit_attacked_hq","own_unit_became_veteran","enemy_unit_became_veteran","on_veteran","own_unit_attacked","enemy_unit_attacked","own_unit_retreated","enemy_unit_retreated","own_unit_returned","enemy_unit_returned","on_leave","own_token_unit_deployed","enemy_token_unit_deployed","own_token_unit_summoned","enemy_token_unit_summoned","own_hq_damaged","enemy_hq_damaged","own_card_drawn","enemy_card_drawn","any_card_drawn","own_card_discarded","enemy_card_discarded","any_card_discarded","own_card_developed","enemy_card_developed","any_card_developed"]: return "总部时机无效"
 		if a.has("target") and a.target.get("timing","deploy") != "trigger": return "总部在触发时选择目标"
 	var choices: Array = a.effects.filter(func(e): return e.op == "choose_effect")
 	if not choices.is_empty():
@@ -1422,7 +1515,7 @@ static func _extended_error(a: Dictionary, body: Dictionary = {}) -> String:
 		if q.target == "chosen" and (a.trigger != "on_play" or a.has("target") or (not body.is_empty() and (body.get("play_target") == null or body.play_target.get("include_hq",false)))): return "所选单位状态前提需要登场共用 play_target，且不包含总部"
 		if q.target == "self" and (a.trigger in ["on_death","on_reveal"] or (not body.is_empty() and body.get("kind","unit") != "unit")): return "自身状态前提需要仍在场的来源单位"
 		if q.target == "trigger_unit" and (not a.trigger in ["on_reveal","own_unit_deployed","next_own_unit_deployed","enemy_unit_deployed","after_attacked","own_unit_moved","enemy_unit_moved","on_kill","on_attacked","on_damaged","on_stack_gained","after_attack","after_move","after_action","on_attack","own_unit_entered","enemy_unit_entered","own_unit_attacked_hq","enemy_unit_attacked_hq","own_unit_became_veteran","enemy_unit_became_veteran","on_veteran","own_unit_attacked","enemy_unit_attacked","own_unit_retreated","enemy_unit_retreated","own_unit_returned","enemy_unit_returned","on_leave","unit_attack_changed","own_unit_died","enemy_unit_died","own_token_unit_deployed","enemy_token_unit_deployed","own_token_unit_summoned","enemy_token_unit_summoned","next_own_unit_entered","next_own_unit_attacked_hq"] or (a.trigger == "on_reveal" and _counter_lacks_unit(body))): return "此事件没有可查询的触发单位"
-	var events := ["on_keyword_lost","own_unit_deployed","enemy_unit_deployed","own_order_played","enemy_order_played","own_card_played","enemy_card_played","after_attacked","own_unit_moved","enemy_unit_moved","on_kill","on_attacked","on_damaged","on_stack_gained","after_attack","after_move","after_action","own_unit_died","enemy_unit_died","on_attack","own_unit_entered","enemy_unit_entered","own_unit_attacked_hq","enemy_unit_attacked_hq","own_unit_became_veteran","enemy_unit_became_veteran","on_veteran","own_unit_attacked","enemy_unit_attacked","own_unit_retreated","enemy_unit_retreated","own_unit_returned","enemy_unit_returned","on_leave","own_counter_triggered","any_counter_triggered","unit_attack_changed","own_counter_returned","own_kredit_slot_gained","own_accident_resolved","enemy_kredit_slot_gained","own_token_unit_deployed","enemy_token_unit_deployed","own_token_unit_summoned","enemy_token_unit_summoned","own_hq_damaged","enemy_hq_damaged","own_card_drawn","enemy_card_drawn","any_card_drawn","own_card_discarded","enemy_card_discarded","any_card_discarded"]
+	var events := ["on_keyword_lost","own_unit_deployed","enemy_unit_deployed","own_order_played","enemy_order_played","own_card_played","enemy_card_played","after_attacked","own_unit_moved","enemy_unit_moved","on_kill","on_attacked","on_damaged","on_stack_gained","after_attack","after_move","after_action","own_unit_died","enemy_unit_died","on_attack","own_unit_entered","enemy_unit_entered","own_unit_attacked_hq","enemy_unit_attacked_hq","own_unit_became_veteran","enemy_unit_became_veteran","on_veteran","own_unit_attacked","enemy_unit_attacked","own_unit_retreated","enemy_unit_retreated","own_unit_returned","enemy_unit_returned","on_leave","own_counter_triggered","any_counter_triggered","unit_attack_changed","own_counter_returned","own_kredit_slot_gained","own_accident_resolved","enemy_kredit_slot_gained","own_token_unit_deployed","enemy_token_unit_deployed","own_token_unit_summoned","enemy_token_unit_summoned","own_hq_damaged","enemy_hq_damaged","own_card_drawn","enemy_card_drawn","any_card_drawn","own_card_discarded","enemy_card_discarded","any_card_discarded","own_card_developed","enemy_card_developed","any_card_developed"]
 	if a.has("damage_step") and a.trigger != "on_damaged": return "累计损伤阈值仅用于受伤后"
 	if a.has("event_filter") and a.trigger != "unit_attack_changed": return "事件过滤条件仅用于攻击力变化时"
 	if a.has("limit") and a.trigger!="on_activate" and not a.trigger in events: return "次数限制仅用于事件监听"

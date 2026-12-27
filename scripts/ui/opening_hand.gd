@@ -38,7 +38,7 @@ func show_hand(state: Dictionary, seat: int, watching: bool, connected: bool) ->
 			face.spec=CardRuntime.display_definition(card.card);face.art_id=card.card.get("art_id","");face.use_tooltip=false;face.touch_gate.hold_required=false
 			face.custom_minimum_size=face.full_size(218);column.add_child(face);face.refresh_art()
 			var tag:=Label.new();tag.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;tag.add_theme_font_size_override("font_size",22);column.add_child(tag)
-			faces.append({"face":face,"tag":tag,"id":str(card.instance_id)})
+			faces.append({"face":face,"tag":tag,"id":str(card.instance_id),"fixed":card.card.definition.has("goal")})
 			face.pressed.connect(func():toggle(str(card.instance_id)))
 	var width:=minf(218,(size.x-80-18*maxi(0,hand.size()-1))/maxi(1,hand.size()))
 	for item in faces:item.face.custom_minimum_size=item.face.full_size(width)
@@ -51,13 +51,15 @@ func show_hand(state: Dictionary, seat: int, watching: bool, connected: bool) ->
 
 func toggle(id: String) -> void:
 	if read_only:return
+	# #216: a goal card stays in the opening hand.
+	if faces.any(func(item):return item.id==id and item.fixed):return
 	if id in selected:selected.erase(id)
 	else:selected.append(id)
 	refresh_selection()
 
 func refresh_selection() -> void:
 	for item in faces:
-		item.tag.text="换掉" if item.id in selected else "保留"
+		item.tag.text="固定" if item.fixed else "换掉" if item.id in selected else "保留"
 		item.tag.add_theme_color_override("font_color",ChaoUI.ACCENT if item.id in selected else ChaoUI.MUTED)
 		item.face.modulate=Color(0.7,0.7,0.7) if item.id in selected else Color.WHITE
 		item.face.highlighted=item.id in selected;item.face.queue_redraw()

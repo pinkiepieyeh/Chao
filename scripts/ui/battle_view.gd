@@ -522,6 +522,9 @@ func _build() -> void:
 	_hq(me, true)
 	_counters(me, true)
 	_counters(1 - me, false)
+	for owner in [1 - me, me]:
+		_counter_queue(owner)
+		_goals(owner)
 	_units("support", 1 - me, ENEMY_SUPPORT_Y)
 	_units("front", -1, FRONT_Y)
 	_units("support", me, OWN_SUPPORT_Y)
@@ -586,6 +589,31 @@ func _counters(owner: int, friendly: bool) -> void:
 		else:
 			chip.tooltip_text = "对方已伏置反制"
 		_place(chip, Rect2(46, (600 if friendly else 224) + i * 35, 140, 29),"left")
+
+## #225: the counters waiting in 持续反制队列; the opponent only sees how many there are.
+func _counter_queue(owner: int) -> void:
+	var player: Dictionary = state.players[owner]
+	var count := int(player.get("counter_queue_count", 0))
+	if count <= 0: return
+	var chip := Button.new()
+	chip.text = "反制队列 · %d" % count
+	chip.add_theme_font_size_override("font_size", 13)
+	var lines := PackedStringArray()
+	for entry in player.get("counter_queue", []): lines.append("【%s】%s" % [str(entry.card.definition.name), CardRuntime.rules_text(entry.card.definition)])
+	chip.tooltip_text = "持续反制队列：每个己方回合结束时自动伏置，触发不花费用\n" + "\n".join(lines) if owner == me else "对方的持续反制队列中有 %d 张反制" % count
+	_place(chip, Rect2(46, 565 if owner == me else 306, 140, 29), "left")
+
+## #216: a goal's progress is public; the chip opens the card.
+func _goals(owner: int) -> void:
+	var goals: Array = state.players[owner].get("goals", [])
+	if goals.is_empty(): return
+	var open: Array = goals.filter(func(g): return not g.done)
+	var goal: Dictionary = open[0] if not open.is_empty() else goals[-1]
+	var lines := PackedStringArray()
+	for item in goals: lines.append("%s · %s" % [str(item.card.definition.name), "已完成，奖励持续生效" if item.done else "%d / %d" % [int(item.progress), int(item.count)]])
+	var chip := _small_button("%s %s · %s" % ["己方目标" if owner == me else "敌方目标", "完成" if goal.done else "%d/%d" % [int(goal.progress), int(goal.count)], str(goal.card.definition.name)], Rect2(46, 447 if owner == me else 412, 196, 31), func(): _inspect_field(goal.card), "left")
+	chip.clip_text = true
+	chip.tooltip_text = ("己方目标\n" if owner == me else "对方目标\n") + "\n".join(lines) + "\n\n" + CardRuntime.rules_text(goal.card.definition)
 
 func _enemy_hand() -> void:
 	var other: Dictionary = state.players[1 - me]

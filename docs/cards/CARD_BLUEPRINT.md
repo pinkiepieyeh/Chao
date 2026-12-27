@@ -42,7 +42,7 @@
 | `attack` | 必填，单位整数 0–20，指令固定 0 |
 | `health` | 必填，单位整数 1–20，指令固定 0 |
 | `keywords` | 必填，0–8 个已登记的 `{id,version,params}` 引用，不允许同 ID 重复；参数严格匹配固定版本 |
-| `rarity` | 可选，standard/limited/special/elite；玩家填写，模型只读 |
+| `rarity` | 可选，standard/limited/special/elite/abnormality；玩家填写，模型只读 |
 | `counter_trigger` | 反制必填；enemy_unit_deployed/enemy_order_played/enemy_hq_attacked；模型只读 |
 | `name` | 可选，非空时最多 32 个 Unicode 码点并冻结；省略、空字符串或全空白时由模型命名 |
 | `abilities` | 可选，玩家已组合的固定能力，格式同 CardSpec；触发、目标、参数和执行顺序全部冻结 |

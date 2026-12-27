@@ -16,11 +16,11 @@ function materialize(state,parent,token) {
   if(!compiled){
     const library=parent.definition.tokens,expanded=parent.compiled_program.expanded_definition.tokens;
     const reachable=new Set();
-    const visit=id=>{if(reachable.has(id))return;reachable.add(id);const t=expanded.find(t=>t.token_id===id);for(const a of t?.abilities??[])for(const e of walkEffects(a.effects)){if(e.token_id)visit(e.token_id);if(e.on_kill_summon)visit(e.on_kill_summon);for(const id of e.token_ids??[])visit(id);}};
-    for(const a of expanded.find(t=>t.token_id===token.token_id)?.abilities??[])for(const e of walkEffects(a.effects)){if(e.token_id)visit(e.token_id);if(e.on_kill_summon)visit(e.on_kill_summon);for(const id of e.token_ids??[])visit(id);}
-    const d=structuredClone(token);delete d.token_id;
+    const visit=id=>{if(reachable.has(id))return;reachable.add(id);const t=expanded.find(t=>t.token_id===id);for(const a of t?.abilities??[])for(const e of walkEffects(a.effects)){if(e.token_id)visit(e.token_id);if(e.on_kill_summon)visit(e.on_kill_summon);for(const id of e.token_ids??[])visit(id);if(e.op==='evolve')for(const t of expanded)if((t.kind??'unit')==='unit'&&t.cost!==undefined)visit(t.token_id);}};
+    for(const a of expanded.find(t=>t.token_id===token.token_id)?.abilities??[])for(const e of walkEffects(a.effects)){if(e.token_id)visit(e.token_id);if(e.on_kill_summon)visit(e.on_kill_summon);for(const id of e.token_ids??[])visit(id);if(e.op==='evolve')for(const t of expanded)if((t.kind??'unit')==='unit'&&t.cost!==undefined)visit(t.token_id);}
+    const d=structuredClone(token);delete d.token_id;delete d.shared;
     d.kind??='unit';d.cost??=1;d.operation_cost??=d.kind==='unit'?1:0;d.abilities??=[];d.play_target??=null;d.flavor_text??='';
-    if(parent.definition.veteran?.token_id===token.token_id)for(const key of ['sin','rarity'])if(!Object.hasOwn(d,key)&&Object.hasOwn(parent.definition,key))d[key]=parent.definition[key];
+    if([parent.definition.veteran?.token_id,parent.definition.abnormality?.breach_token].includes(token.token_id))for(const key of ['sin','rarity'])if(!Object.hasOwn(d,key)&&Object.hasOwn(parent.definition,key))d[key]=parent.definition[key];
     d.rarity??='standard';d.deck_building??='generated_only';
     d.schema_version=parent.definition.schema_version;d.ruleset_version=parent.definition.ruleset_version;
     d.appearance={emblem:d.kind==='unit'?d.unit_class:d.kind};
@@ -37,12 +37,22 @@ function materialize(state,parent,token) {
     derived_from:{card_id:parent.card_id,revision:parent.revision,token_id:token.token_id,name:parent.definition.name,retired:!(state.cards[parent.card_id]?.at(-1)?.definition.tokens??[]).some(t=>t.token_id===token.token_id)},
     available_revisions:(state.cards[parent.card_id]??[parent]).filter(p=>p.definition.tokens.some(t=>t.token_id===token.token_id)).map(p=>p.revision).reverse()};
 }
+// #224: a shared token is listed once, under the first card that generates it; resolveCard still answers for each parent.
 export function latestCards(state) {
-  const records=[];
+  const records=[],shared=new Map();
   for(const id of Object.keys(state.cards).sort()){
     const p=state.cards[id].at(-1);records.push(p);
     const last=new Map();for(const version of state.cards[id])for(const token of version.definition.tokens)last.set(token.token_id,{version,token});
-    for(const {version,token} of last.values())records.push(materialize(state,version,token));
+    for(const {version,token} of last.values()){
+      const record=materialize(state,version,token),key=token.shared?token.shared.id+'@'+token.shared.version:null;
+      if(key&&shared.has(key)){
+        // A copy whose source card dropped it gives way to one that is still in use.
+        const at=shared.get(key);if(records[at].derived_from.retired&&!record.derived_from.retired)records[at]=record;
+        continue;
+      }
+      if(key)shared.set(key,records.length);
+      records.push(record);
+    }
   }
   return records;
 }

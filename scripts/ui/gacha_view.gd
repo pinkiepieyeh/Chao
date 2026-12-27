@@ -5,7 +5,7 @@ extends Control
 
 const Face = preload("res://scripts/ui/card_face.gd")
 const CARD_WIDTH := 196.0
-const RARITY_TONES := {"standard": Color("aeb7ad"), "limited": Color("57d1c0"), "special": Color("a160d8"), "elite": Color("f0c75a")}
+const RARITY_TONES := {"standard": Color("aeb7ad"), "limited": Color("57d1c0"), "special": Color("a160d8"), "elite": Color("f0c75a"), "abnormality": Color("d0434d")}
 const FINISH_TONES := [Color("aab0b8"), Color("e8eef0"), Color("57d1c0"), Color("c48cf0"), Color("f0c75a")]
 
 var store
@@ -146,7 +146,7 @@ func _deal(record: Dictionary, finish: int, outcome: String, index: int) -> Dict
 	var back := Back.new()
 	back.size = holder.custom_minimum_size
 	back.tone = RARITY_TONES.get(rarity, Color.WHITE)
-	back.strength = {"standard": 0.0, "limited": 0.45, "special": 0.75, "elite": 1.0}.get(rarity, 0.0)
+	back.strength = {"standard": 0.0, "limited": 0.45, "special": 0.75, "elite": 1.0, "abnormality": 1.0}.get(rarity, 0.0)
 	back.mouse_filter = Control.MOUSE_FILTER_STOP
 	holder.add_child(back)
 	var caption := Label.new()
@@ -198,13 +198,13 @@ func _reveal_effect(slot: Dictionary) -> void:
 		"special":
 			stage.play(VfxLibrary.get_recipe("buff"), context)
 			_flash(Color("c48cf0"), 0.22, 0.4)
-		"elite":
+		"elite", "abnormality":
 			stage.play(VfxLibrary.get_recipe("veteran"), context)
 			stage.play(VfxLibrary.get_recipe("hq_fortify"), context)
 			_flash(Color("fff4d6"), 0.55, 0.6)
 			var jolt := create_tween()
 			for offset in [Vector2(6, -3), Vector2(-5, 4), Vector2(3, -2), Vector2.ZERO]: jolt.tween_property(holder, "position", offset, 0.04)
-	var sound: String = {"limited": "summon", "special": "power_up", "elite": "firework"}.get(slot.rarity, "")
+	var sound: String = {"limited": "summon", "special": "power_up", "elite": "firework", "abnormality": "firework"}.get(slot.rarity, "")
 	if not sound.is_empty() and ResourceLoader.exists(SoundPresets.path(sound)):
 		var player := AudioStreamPlayer.new()
 		player.stream = load(SoundPresets.path(sound))

@@ -8,6 +8,8 @@ export function deckComposition(cards, factions, main, ally, complete=true) {
   for(const card of cards){
     const d=card.source??card.definition??card;
     if(d.kind==='hq')return {...result,error:'总部应单独选择，不计入40张牌组。'};
+    // #209: 异想体 go into any deck, outside the sin and category limits.
+    if(d.rarity==='abnormality'){result.neutral_count++;continue;}
     if(d.faction_id&&factions?.[d.faction_id]?.test){result.neutral_count++;continue;}
     if(d.sin===undefined||d.sin===null||d.sin===''){result.neutral_count++;continue;}
     const slot=d.sin===main?'main':d.sin===ally?'ally':null;
@@ -24,7 +26,7 @@ export function deckComposition(cards, factions, main, ally, complete=true) {
   if(cards.length>40||result.main_count>30||result.ally_count>10||(complete&&cards.length!==40))result.error=`牌组需要30张主罪孽、10张副罪孽（无罪孽牌可补足）；当前主${result.main_count}张、副${result.ally_count}张、通用${result.neutral_count}张。`;
   return result;
 }
-export const RARITIES = {standard:{name:'普通',limit:4},limited:{name:'限定',limit:3},special:{name:'特殊',limit:2},elite:{name:'精英',limit:1}};
+export const RARITIES = {standard:{name:'普通',limit:4},limited:{name:'限定',limit:3},special:{name:'特殊',limit:2},elite:{name:'精英',limit:1},abnormality:{name:'异想体',limit:1}};
 export const rarityOf = definition => definition.rarity ?? 'standard';
 export const copyLimit = definition => RARITIES[rarityOf(definition)]?.limit ?? 0;
 export const cardNameKey = definition => definition.name.normalize('NFC').trim().toLowerCase();
@@ -38,12 +40,14 @@ export function lightSeedError(cards){
   return abnormality?`“${abnormality.name}”是异想体，牌组需要携带一张「光之种」卡。`:'';
 }
 export function checkDeckCopies(cards) {
-  const groups=new Map();
+  const groups=new Map();let goals=0;
   for(const card of cards){
     const d=card.definition??card,limit=copyLimit(d);
     if(d.kind==='hq')return '总部应单独选择，不计入40张牌组。';
     if(d.deck_building==='generated_only')return `“${d.name}”是衍生卡，尚未获准加入牌组。`;
     if(!limit)return '卡牌稀有度无效。';
+    // #216: every goal card shares one slot.
+    if(d.goal&&++goals>1)return '整副牌组只能携带 1 张目标卡。';
     const keys=['name:'+cardNameKey(d),...(card.card_id?['id:'+card.card_id]:[])];
     for(const key of keys){const group=groups.get(key)??{count:0,limit:4};group.count++;group.limit=Math.min(group.limit,limit);groups.set(key,group);if(group.count>group.limit)return `“${d.name}”最多携带 ${group.limit} 张。`;}
   }

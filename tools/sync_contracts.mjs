@@ -9,6 +9,7 @@ const load = name => JSON.parse(readFileSync(join(root, 'docs/cards', name), 'ut
 const values = {
   CARD_JSON: load('card.schema.json'),
   KEYWORD_JSON: load('keyword.schema.json'),
+  SHARED_TOKENS_JSON: load('shared_tokens.json'),
   BUILTINS_JSON: [load('examples/keywords/core_blitz.json'), load('examples/keywords/core_guard.json'), load('examples/keywords/standard_heavy_armor.json'), load('examples/keywords/standard_heavy_armor_v2.json'), ...load('builtin_keywords.json')],
 };
 // Python's json.dumps escapes the same characters as JSON.stringify once ensure_ascii is off, so both generators agree.

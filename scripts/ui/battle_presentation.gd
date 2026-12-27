@@ -130,13 +130,15 @@ func play(events: Array, faces: Dictionary, previous: Dictionary, removed: Array
 			if source_uid >= 0 and is_instance_valid(unit) and not triggered.has(source_uid):
 				triggered[source_uid] = true
 				_vfx("trigger",cursor,{},unit,null,unit.spec.get("media",{}) if unit is CardFace else {})
-		elif kind in ["counter_reveal","play","generated_play","turn_start"]:
+		elif kind in ["counter_reveal","play","generated_play","turn_start","switch_form","goal_complete"]:
 			if kind in ["play","generated_play"] and event.get("card_kind") == "unit": continue
 			var caption := str(event.get("name",""))
 			if kind == "counter_reveal": caption = "反制 · " + caption
+			if kind == "switch_form": caption = "切换形态 · " + caption
+			if kind == "goal_complete": caption = "目标完成 · " + caption
 			if kind == "turn_start": caption = "你的回合" if int(event.owner)==local_player else "对手回合"
 			jobs.append({"kind":"sound","at":cursor,"sound":"counter" if kind=="counter_reveal" else ("turn" if kind=="turn_start" else "order"),"media":event.get("media",{}),"cue":"play"})
-			if event.has("display_card") and (event.get("card_kind") in ["order","field"] or kind=="counter_reveal"):
+			if event.has("display_card") and (event.get("card_kind") in ["order","field"] or kind in ["counter_reveal","switch_form","goal_complete"]):
 				var face:=Face.new()
 				face.spec=event.display_card.definition.duplicate(true)
 				face.art_id=str(event.display_card.get("art_id",""))

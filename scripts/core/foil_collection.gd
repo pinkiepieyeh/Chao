@@ -12,7 +12,7 @@ const HOLO := 3
 const PRISMATIC := 4
 const NAMES := ["普通", "闪光", "微光", "炫彩", "爆闪"]
 ## Pack odds per slot, by card rarity (the last slot is at least 限定).
-const RARITY_WEIGHTS := {"standard": 64, "limited": 24, "special": 9, "elite": 3}
+const RARITY_WEIGHTS := {"standard": 64, "limited": 24, "special": 9, "elite": 3, "abnormality": 3}
 const PACK_SIZE := 5
 const SHINE_CHANCE := 0.15
 
@@ -50,7 +50,7 @@ static func collected() -> int:
 ## Finish a drawn card gets: 精英 爆闪, 特殊 炫彩, 限定 微光, 普通 sometimes 闪光.
 static func finish_by_rarity(definition: Dictionary, roll: float) -> int:
 	match DeckRules.rarity(definition):
-		"elite": return PRISMATIC
+		"elite", "abnormality": return PRISMATIC
 		"special": return HOLO
 		"limited": return SHIMMER
 	return SHINE if roll < SHINE_CHANCE else NONE
@@ -66,7 +66,7 @@ static func record(definition: Dictionary, finish: int) -> String:
 
 ## The cards a pack can contain: every deck-legal, non-HQ card in the library, grouped by rarity.
 static func pool(records: Array) -> Dictionary:
-	var groups := {"standard": [], "limited": [], "special": [], "elite": []}
+	var groups := {"standard": [], "limited": [], "special": [], "elite": [], "abnormality": []}
 	var seen := {}
 	for record in records:
 		var definition: Dictionary = record.get("definition", {})
@@ -101,7 +101,7 @@ static func open_pack(groups: Dictionary, rng: RandomNumberGenerator) -> Array:
 	return result
 
 static func _higher(groups: Dictionary) -> int:
-	return groups.get("limited", []).size() + groups.get("special", []).size() + groups.get("elite", []).size()
+	return groups.get("limited", []).size() + groups.get("special", []).size() + groups.get("elite", []).size() + groups.get("abnormality", []).size()
 
 ## Test hook: forget everything (does not touch the file until save()).
 static func reset_for_tests() -> void:

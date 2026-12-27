@@ -384,7 +384,8 @@
         "standard",
         "limited",
         "special",
-        "elite"
+        "elite",
+        "abnormality"
       ],
       "description": "Deck copy limits 4/3/2/1; omitted legacy cards count as standard without mutating frozen definitions."
     },
@@ -1266,6 +1267,96 @@
         }
       },
       "required": []
+    },
+    "goal": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "trigger": {
+          "enum": [
+            "own_unit_deployed",
+            "enemy_unit_deployed",
+            "own_order_played",
+            "enemy_order_played",
+            "own_card_played",
+            "enemy_card_played",
+            "own_counter_triggered",
+            "own_counter_returned",
+            "own_unit_died",
+            "enemy_unit_died",
+            "own_unit_entered",
+            "enemy_unit_entered",
+            "own_unit_attacked_hq",
+            "enemy_unit_attacked_hq",
+            "own_unit_became_veteran",
+            "enemy_unit_became_veteran",
+            "own_unit_attacked",
+            "enemy_unit_attacked",
+            "own_unit_retreated",
+            "enemy_unit_retreated",
+            "own_unit_returned",
+            "enemy_unit_returned",
+            "own_token_unit_deployed",
+            "enemy_token_unit_deployed",
+            "own_token_unit_summoned",
+            "enemy_token_unit_summoned",
+            "own_hq_damaged",
+            "enemy_hq_damaged",
+            "own_kredit_slot_gained",
+            "enemy_kredit_slot_gained",
+            "own_accident_resolved",
+            "own_card_drawn",
+            "enemy_card_drawn",
+            "any_card_drawn",
+            "own_card_discarded",
+            "enemy_card_discarded",
+            "any_card_discarded",
+            "own_card_developed",
+            "enemy_card_developed",
+            "any_card_developed"
+          ]
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 99
+        },
+        "premise": {
+          "$ref": "#/definitions/premise"
+        },
+        "reward": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": {
+            "$ref": "#/definitions/ability"
+          }
+        }
+      },
+      "required": [
+        "trigger",
+        "count",
+        "reward"
+      ]
+    },
+    "abnormality": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "breach_token": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,31}$"
+        },
+        "return_on_leave": {
+          "enum": [
+            "discard",
+            "contain"
+          ]
+        }
+      },
+      "required": [
+        "breach_token"
+      ]
     }
   },
   "required": [
@@ -29374,6 +29465,87 @@
             "target",
             "amount"
           ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "queue_counters"
+            },
+            "amount": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5
+            }
+          },
+          "required": [
+            "op",
+            "amount"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "evolve"
+            },
+            "target": {
+              "const": "chosen"
+            },
+            "cost_delta": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "inherit": {
+              "enum": [
+                "none",
+                "permanent"
+              ]
+            },
+            "keep_state": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "op",
+            "target",
+            "cost_delta"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "switch_form"
+            },
+            "to": {
+              "enum": [
+                "breach",
+                "contain"
+              ]
+            },
+            "token_id": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,31}$"
+            },
+            "keep_state": {
+              "type": "boolean"
+            },
+            "spare_prefix": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8,
+              "pattern": "^[^\\s\\x00-\\x1f\\x7f-\\x9f]([^\\x00-\\x1f\\x7f-\\x9f]*[^\\s\\x00-\\x1f\\x7f-\\x9f])?$"
+            }
+          },
+          "required": [
+            "op",
+            "to"
+          ]
         }
       ]
     },
@@ -29450,7 +29622,10 @@
             "any_card_drawn",
             "own_card_discarded",
             "enemy_card_discarded",
-            "any_card_discarded"
+            "any_card_discarded",
+            "own_card_developed",
+            "enemy_card_developed",
+            "any_card_developed"
           ]
         },
         "effects": {
@@ -30590,7 +30765,8 @@
             "standard",
             "limited",
             "special",
-            "elite"
+            "elite",
+            "abnormality"
           ],
           "description": "Deck copy limits 4/3/2/1; omitted legacy cards count as standard without mutating frozen definitions."
         },
@@ -31237,6 +31413,25 @@
             }
           },
           "required": []
+        },
+        "shared": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,31}$"
+            },
+            "version": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 999
+            }
+          },
+          "required": [
+            "id",
+            "version"
+          ]
         }
       },
       "required": [
@@ -60670,6 +60865,87 @@
             "target",
             "amount"
           ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "queue_counters"
+            },
+            "amount": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5
+            }
+          },
+          "required": [
+            "op",
+            "amount"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "evolve"
+            },
+            "target": {
+              "const": "chosen"
+            },
+            "cost_delta": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "inherit": {
+              "enum": [
+                "none",
+                "permanent"
+              ]
+            },
+            "keep_state": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "op",
+            "target",
+            "cost_delta"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "switch_form"
+            },
+            "to": {
+              "enum": [
+                "breach",
+                "contain"
+              ]
+            },
+            "token_id": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,31}$"
+            },
+            "keep_state": {
+              "type": "boolean"
+            },
+            "spare_prefix": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8,
+              "pattern": "^[^\\s\\x00-\\x1f\\x7f-\\x9f]([^\\x00-\\x1f\\x7f-\\x9f]*[^\\s\\x00-\\x1f\\x7f-\\x9f])?$"
+            }
+          },
+          "required": [
+            "op",
+            "to"
+          ]
         }
       ]
     },
@@ -87924,6 +88200,87 @@
             "op",
             "target",
             "amount"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "queue_counters"
+            },
+            "amount": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5
+            }
+          },
+          "required": [
+            "op",
+            "amount"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "evolve"
+            },
+            "target": {
+              "const": "chosen"
+            },
+            "cost_delta": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "inherit": {
+              "enum": [
+                "none",
+                "permanent"
+              ]
+            },
+            "keep_state": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "op",
+            "target",
+            "cost_delta"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "switch_form"
+            },
+            "to": {
+              "enum": [
+                "breach",
+                "contain"
+              ]
+            },
+            "token_id": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,31}$"
+            },
+            "keep_state": {
+              "type": "boolean"
+            },
+            "spare_prefix": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8,
+              "pattern": "^[^\\s\\x00-\\x1f\\x7f-\\x9f]([^\\x00-\\x1f\\x7f-\\x9f]*[^\\s\\x00-\\x1f\\x7f-\\x9f])?$"
+            }
+          },
+          "required": [
+            "op",
+            "to"
           ]
         }
       ]

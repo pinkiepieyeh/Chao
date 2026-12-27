@@ -51,7 +51,7 @@ var keyword_epoch := 0
 var pending_generation_id := ""
 var pending_source := ""
 var pending_editor_revision := 0
-const RARITIES := ["standard","limited","special","elite"]
+const RARITIES := DeckRules.RARITIES
 const GITHUB_URL_LIMIT := 7000
 const PACK_FORMAT := "chao-card-pack-v1"
 const PACK_MAX_CARDS := 20
@@ -1095,7 +1095,7 @@ func _basic_card_definition() -> Dictionary:
 
 func _creator_identity_row(form: Control) -> void:
 	var row := _hbox(form)
-	var rarity := _option(row, ["普通", "限定", "特殊", "精英"], maxi(0, RARITIES.find(str(manual.get("rarity", "standard")))))
+	var rarity := _option(row, ["普通", "限定", "特殊", "精英", "异想体"], maxi(0, RARITIES.find(str(manual.get("rarity", "standard")))))
 	rarity.item_selected.connect(func(index): _edit_manual("rarity", RARITIES[index]))
 	var faction_ids := [""]
 	var faction_names := ["无阵营"]
@@ -1534,7 +1534,7 @@ func _library() -> void:
 		_update_library_factions()
 		_populate_library())
 	var rarities := [""]+DeckRules.RARITIES
-	var rarity := _option(tools, ["全部稀有度", "普通 · 4", "限定 · 3", "特殊 · 2", "精英 · 1"], rarities.find(library_rarity))
+	var rarity := _option(tools, ["全部稀有度", "普通 · 4", "限定 · 3", "特殊 · 2", "精英 · 1", "异想体 · 1"], rarities.find(library_rarity))
 	rarity.name = "LibraryRarityFilter"
 	rarity.fit_to_longest_item = false
 	rarity.custom_minimum_size.x = 130
@@ -2315,7 +2315,7 @@ func _update_library_deck() -> void:
 		var neutral_count := 0
 		for id in store.deck_ids:
 			var definition: Dictionary=store.get_card(id).get("definition",{})
-			if definition.get("sin")==null or definition.get("sin")=="": neutral_count+=1
+			if definition.get("sin")==null or definition.get("sin")=="" or DeckRules.rarity(definition)=="abnormality": neutral_count+=1
 			elif definition.get("sin")==store.main_sin: primary_count+=1
 			elif definition.get("sin")==store.ally_sin: secondary_count+=1
 		rules_status.text="主罪孽 %d / 30 · 副罪孽 %d / 10" % [primary_count,secondary_count]
@@ -2412,7 +2412,7 @@ func _populate_library() -> void:
 		# Once the deck has its main and ally sins, other sins' cards are hidden (cards without a sin still show).
 		if library_sin.is_empty() and not store.main_sin.is_empty() and not store.ally_sin.is_empty():
 			var card_sin := SinCatalog.id_of(spec)
-			if not card_sin.is_empty() and card_sin != store.main_sin and card_sin != store.ally_sin: continue
+			if DeckRules.rarity(spec)!="abnormality" and not card_sin.is_empty() and card_sin != store.main_sin and card_sin != store.ally_sin: continue
 		if not library_faction.is_empty() and spec.get("faction_id", "") != library_faction: continue
 		if not store.shows_for_deck(spec): continue
 		# The player's own cards always show; catalog test cards wait for the 测试 switch.
