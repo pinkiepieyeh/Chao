@@ -38,7 +38,17 @@ export function acceptSubmission(catalog, {compiled, submission, artBytes = null
     ...publicCard(card, null, false, {keywords, identities: {[owner]: {display_name: author}}, content_lifecycle: catalog.lifecycle}),
     ...(previous?.author ? {author: previous.author} : {}),
   });
-  const records = latestCards({cards: {[stored.card_id]: [stored]}, keywords}).map(toPublic);
+  const allRecords = latestCards({cards: {[stored.card_id]: [stored]}, keywords}).map(toPublic);
+  // 相同的衍生卡（definition_hash 一样）已经由别的主卡收录时，不再重复收录，只保留已有那一张。
+  const otherDerivedHashes = new Set(catalog.cards
+    .filter(card => card.derived_from && card.derived_from.card_id !== stored.card_id && !card.archived)
+    .map(card => card.definition_hash));
+  const records = allRecords.filter((card, index) => {
+    if (index === 0 || !card.derived_from) return true;
+    if (otherDerivedHashes.has(card.definition_hash)) return false;
+    otherDerivedHashes.add(card.definition_hash);
+    return true;
+  });
   const current = new Set(records.map(card => card.card_id));
   const isDerivedFromThis = card => card.derived_from?.card_id === stored.card_id;
   // A token the new revision dropped stays resolvable for existing decks, but no longer appears as live content.
