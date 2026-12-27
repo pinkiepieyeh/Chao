@@ -12,7 +12,7 @@
 - `source_destroyed_count` 是来源卡在本次行动中实际消灭的单位数量（不会把已死亡单位、其他卡的击杀计算进来）。可用于 on_play、after_attack、after_action 的后续效果组 compare 前提。不要把它写在先行消灭操作所在组的 premise：应先消灭，再在后续组判断数量。
 - 阵亡前提 `{test:"destroyed_by",unit_classes:["infantry","tank","artillery"]}` 为被陆军消灭，空军为 fighter/bomber；无单位来源的消灭不符合这两种条件。击杀者即使同时阵亡也有快照。
 - 可附加 `{op:"grant_ability",target:"chosen",ability:{trigger:"after_attack",effects:[{op:"gain_hq_defense",player:"owner",amount:3}]},duration:"battle"}`。持续时间可 battle/end_of_turn/match；match 会随永久强化复制。不能将“总部恢复”擅自改为“增加总部最大防御”，先澄清。
-- `take_control` 支持目标单位，duration 可 end_of_turn/next_own_turn_start/battle；转入新控制者支援阵线，保留该单位伤害，入场当回合通常不能立即行动。临时控制到期返回原控制者，满支援阵线时返回其手牌。
+- `take_control` 支持目标单位，duration 可 end_of_turn/next_own_turn_start/battle；转入新控制者支援阵线，保留该单位伤害，当回合即可行动（0.20.7 起，见 [MECHANICS_0207](MECHANICS_0207.md)）。临时控制到期返回原控制者，满支援阵线时返回其手牌。
 - 本回合每次入场抽牌：on_play effects 中使用 `{op:"schedule",trigger:"next_own_unit_entered",repeat:"each_event",lifetime:"turn",effects:[{op:"draw",player:"owner",amount:1}]}`。入场包含部署、召唤、复活、控制权转入；仅部署用 next_own_unit_deployed。本回合每次友方攻击敌方总部抽牌用 next_own_unit_attacked_hq。each_event 可按 times 限制；lifetime:turn 在当前回合结束时到期。
 - 单位/总部在场监听有 own_unit_entered/enemy_unit_entered 和 own_unit_attacked_hq/enemy_unit_attacked_hq。入场不由刚入场者自己监听；用 on_play/on_summon 实现自身入场。
 - 事件能力支持 limit + limit_scope:turn（每回合上限），默认为 battle（本次在场总上限）。例如 enemy_unit_died,limit:1,limit_scope:turn 可实现每回合一次亡语监听。

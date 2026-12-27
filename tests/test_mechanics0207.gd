@@ -22,10 +22,46 @@ func _initialize() -> void:
 	_field_forms()
 	_order_and_counter_forms()
 	_forms_leave()
+	_control_acts_at_once()
 	_rules_text_0207()
 	_rejections_0207()
 	print("MECHANICS 0207: %d checks, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
+
+## #237: a unit taken over can be used in the turn it changes sides, once more even if it already acted.
+func _control_acts_at_once() -> void:
+	for duration in ["end_of_turn", "battle"]:
+		for acted in [false, true]:
+			var tag := "%s, acted %s" % [duration, acted]
+			var g := _game()
+			var seat := _rich(g)
+			var target: Dictionary = g._new_unit(1 - seat, _compile_kw(_soldier("被控者", 1, 1)))
+			target.born_turn = int(g.state.turn)
+			if acted:
+				target.attacks_used = 1
+				target.moved = true
+				target.attack_locked = true
+			var front: Dictionary = g._new_unit(1 - seat, _compile_kw(_soldier("前线靶", 1, 1)))
+			front.row = "front"
+			var uid := int(target.uid)
+			_check(_play_spec_kw(g, seat, {"schema_version": "1.0.0", "ruleset_version": "frontline-1", "name": "控制", "flavor_text": "", "kind": "order", "unit_class": null, "cost": 1, "operation_cost": 0, "attack": 0, "health": 0, "keywords": [], "play_target": {"side": "enemy", "row": "support"}, "tokens": [], "abilities": [{"trigger": "on_play", "effects": [{"op": "take_control", "target": "chosen", "duration": duration}]}], "appearance": {"emblem": "order"}}, uid).is_empty(), "control resolves: " + tag)
+			_check(g._unit(uid).owner == seat and g._unit(uid).row == "support", "the unit changes sides: " + tag)
+			_check(int(front.uid) in g.legal_targets(seat, {"type": "attack", "uid": uid}), "it may attack at once: " + tag)
+			_check(g.apply_action(seat, {"type": "attack", "uid": uid, "target_uid": front.uid}).is_empty(), "the attack is accepted: " + tag)
+			if not g._unit(uid).is_empty(): _check(g.legal_targets(seat, {"type": "attack", "uid": uid}).is_empty(), "only the normal number of attacks: " + tag)
+	var h := _game()
+	var me := _rich(h)
+	var walker: Dictionary = h._new_unit(1 - me, _compile_kw(_soldier("行者", 1, 1)))
+	walker.moved = true
+	h._effect({"op": "take_control", "target": "chosen", "duration": "end_of_turn"}, h._context(me, -1, walker.card, walker.uid))
+	_check(h.can_move(walker.uid), "it may advance at once")
+	walker["pinned_until"] = int(h.state.turn)
+	_check(not h.can_move(walker.uid), "a pinned unit still cannot act")
+	walker.erase("pinned_until")
+	h.apply_action(me, {"type": "move", "uid": walker.uid})
+	_check(h._unit(walker.uid).row == "front" and not h.can_move(walker.uid), "it moves once")
+	h.apply_action(me, {"type": "end_turn"})
+	_check(h._unit(walker.uid).owner == 1 - me and h._ready(h._unit(walker.uid)), "it returns and is ready for its owner")
 
 func _registry() -> Array:
 	return super() + [JSON.parse_string(FileAccess.get_file_as_string("res://docs/cards/registered/standard_evolve.json"))]

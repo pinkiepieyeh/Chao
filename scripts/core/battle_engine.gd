@@ -2359,6 +2359,12 @@ func _effect(effect: Dictionary, context: Dictionary) -> void:
 			if unit.is_empty() or unit.owner == owner or _count_row(owner,"support") >= 4: continue
 			var previous_owner: int=unit.owner
 			_change_controller(unit,owner)
+			# #237: the new controller may use it at once, even if it acted before changing sides.
+			unit.born_turn=int(state.turn)-1
+			unit.moved=false
+			unit.attacks_used=0
+			unit.attack_locked=false
+			_refresh_attacks(unit)
 			if effect.duration != "battle":
 				unit.get_or_add("control_layers",[]).append({"owner":previous_owner,"expires_turn":int(state.turn)+(2 if effect.duration=="next_own_turn_start" else 0),"at_start":effect.duration=="next_own_turn_start"})
 			else: unit.erase("control_layers")
