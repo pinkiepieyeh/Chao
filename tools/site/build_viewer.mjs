@@ -1,6 +1,7 @@
 // Assembles the read-only card viewer for GitHub Pages: node tools/site/build_viewer.mjs [output-dir]
 // Only viewer.html and the files it actually reaches are published, so the old workshop and its server code stay out.
-import {mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+// The balance checker from docs/balance is one self-contained page; its newest version goes out as balance/index.html.
+import {existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -26,3 +27,14 @@ mkdirSync(output, {recursive: true});
 writeFileSync(join(output, 'index.html'), html);
 for (const file of files) writeFileSync(join(output, file), readFileSync(join(WEB, file)));
 console.log(`viewer: ${files.size + 1} files in ${output}`);
+
+const BALANCE = join(ROOT, 'docs', 'balance');
+const checker = (existsSync(BALANCE) ? readdirSync(BALANCE) : [])
+  .map(name => ({name, version: name.match(/^巢战合模检查_v(\d+)\.(\d+)\.html$/)}))
+  .filter(entry => entry.version)
+  .sort((a, b) => b.version[1] - a.version[1] || b.version[2] - a.version[2])[0];
+if (checker) {
+  mkdirSync(join(output, 'balance'), {recursive: true});
+  writeFileSync(join(output, 'balance', 'index.html'), readFileSync(join(BALANCE, checker.name)));
+  console.log(`balance checker: ${checker.name} -> balance/index.html`);
+}

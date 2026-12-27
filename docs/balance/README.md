@@ -8,7 +8,7 @@
 
 | 想做什么 | 打开 |
 |---|---|
-| 查一张卡（单位 / 指令 / 反制） | [巢战合模检查_v2.1.html](巢战合模检查_v2.1.html) |
+| 查一张卡（单位 / 指令 / 反制） | 在线：<https://xiangwu738-design.github.io/Chao/balance/>；文件：[巢战合模检查_v2.1.html](巢战合模检查_v2.1.html) |
 | 看带图表的研究报告 | [巢战数值模型_v2.1_研究报告.html](巢战数值模型_v2.1_研究报告.html) |
 | 看模型怎么来的、哪里不可靠 | [docs/8_模型规范_v2.1.md](docs/8_模型规范_v2.1.md) |
 | 看现有卡在模型下的结果 | [outputs_v2/30_official_units.csv](outputs_v2/30_official_units.csv)（单位）、[outputs_v2/31_official_orders_sample.csv](outputs_v2/31_official_orders_sample.csv)（指令和反制样本） |
@@ -17,7 +17,9 @@
 
 ## 怎么打开网页
 
-GitHub 上直接点开 `.html` 只会显示源码。点进文件后用右上角的下载按钮（Download raw file）存到本地，双击即可，离线可用。
+检查器可以直接在线用：<https://xiangwu738-design.github.io/Chao/balance/>，那里始终是这个文件夹里版本号最高的一份。
+
+研究报告和旧版检查器没有挂到网站上。GitHub 上直接点开 `.html` 只会显示源码：点进文件后用右上角的下载按钮（Download raw file）存到本地，双击即可，离线可用。
 
 ## 用之前要知道
 

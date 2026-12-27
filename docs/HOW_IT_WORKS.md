@@ -282,7 +282,8 @@ AI 可以通过 `scenario` 调整局面，测试条件效果：
 
 - **数据：** 网页打开时直接读取仓库的 `data/catalog.json` 和卡图，GitHub 连不上时改用 jsDelivr 镜像。卡图下载后按文件名校验 SHA-256。
 - **更新：** 卡牌推送后最多约 5 分钟显示，不需要重新部署。走镜像时可能晚一些。
-- **部署：** 只有 `web/`、`tools/site/` 或工作流本身改动时，`.github/workflows/pages.yml` 才会重新发布。
+- **部署：** 只有 `web/`、`tools/site/`、`docs/balance/` 或工作流本身改动时，`.github/workflows/pages.yml` 才会重新发布。
+- **合模检查：** `docs/balance/` 里版本号最高的 `巢战合模检查_v*.html` 会一并发布到 <https://xiangwu738-design.github.io/Chao/balance/>。它是单文件页面，不读取卡库，也不从卡库网页链接过去。
 - **首次开启：** 仓库 Settings → Pages → Source 选 GitHub Actions。
 
 本地组装，输出到 `build/site`：
@@ -301,6 +302,7 @@ node tools/site/build_viewer.mjs
 | `tools/library/` | 入库和校验脚本 |
 | `.github/` | PR 校验工作流和 Issue 模板 |
 | `plugins/chao-cards/` | DSH 制卡插件 |
+| `docs/balance/` | 数值模型：合模检查器、研究报告和规范；检查器随卡库网页一起发布 |
 | `web/viewer.*`、`tools/site/` | 卡库网页；`web/` 里的其他页面是旧版工坊，只有被卡库网页引用的模块才会发布 |
 | `scripts/core/card_trial.gd` | 实战试卡 |
 | `server/src/` | 仅保留给校验脚本使用，不需要部署 |

@@ -1,11 +1,13 @@
 name: 发布卡库网页
 # Card data is read from the repository in the browser, so new cards need no redeploy; only viewer code does.
+# The balance checker page is copied from docs/balance, so a new checker there needs a redeploy too.
 on:
   push:
     branches: [main]
     paths:
       - "web/**"
       - "tools/site/**"
+      - "docs/balance/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 permissions:
