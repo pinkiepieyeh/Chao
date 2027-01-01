@@ -406,7 +406,8 @@ func _refresh_selection_overlay() -> void:
 				var side: String="任意一方" if choice.get("side")=="any" else "友方" if choice.get("side")=="ally" else "敌方"
 				var timing: String={"on_activate":"主动发动","on_play":"生效","on_summon":"被召唤","on_death":"阵亡","own_turn_start":"回合开始","own_turn_end":"回合结束"}.get(str(choice.trigger),"触发")
 				var unit_type := CardRuntime.unit_class_text(choice.get("unit_classes",[]))
-				text="部署「%s」：为%s效果选定一个%s%s"%[choice.source_name,timing,side,unit_type] if choice.get("selection_timing")=="deploy" else "「%s」%s：选择一个%s%s"%[choice.source_name,timing,side,unit_type]
+				var pass_text := " · 第 %d / %d 次" % [int(choice["pass"][0]), int(choice["pass"][1])] if choice.has("pass") else ""
+				text="部署「%s」：为%s效果选定一个%s%s"%[choice.source_name,timing,side,unit_type] if choice.get("selection_timing")=="deploy" else "「%s」%s：选择一个%s%s%s"%[choice.source_name,timing,side,unit_type,pass_text]
 			if choosing and choice.get("multi",false): text="「%s」：已选择 %d / %d 个单位，选择下一个或完成" % [choice.source_name,choice.selected_units.size(),choice.max]
 		elif not held_hand.is_empty() or not pending_deployment.is_empty():
 			var hand_id:String=held_hand if not held_hand.is_empty() else str(pending_deployment.hand_id)
@@ -525,6 +526,7 @@ func _build() -> void:
 	for owner in [1 - me, me]:
 		_counter_queue(owner)
 		_goals(owner)
+		_match_rules(owner)
 	_units("support", 1 - me, ENEMY_SUPPORT_Y)
 	_units("front", -1, FRONT_Y)
 	_units("support", me, OWN_SUPPORT_Y)
@@ -614,6 +616,16 @@ func _goals(owner: int) -> void:
 	var chip := _small_button("%s %s · %s" % ["己方目标" if owner == me else "敌方目标", "完成" if goal.done else "%d/%d" % [int(goal.progress), int(goal.count)], str(goal.card.definition.name)], Rect2(46, 447 if owner == me else 412, 196, 31), func(): _inspect_field(goal.card), "left")
 	chip.clip_text = true
 	chip.tooltip_text = ("己方目标\n" if owner == me else "对方目标\n") + "\n".join(lines) + "\n\n" + CardRuntime.rules_text(goal.card.definition)
+
+## #249: what orders gave this player for the rest of the match; public, one line for every source.
+func _match_rules(owner: int) -> void:
+	var rules: Array = state.players[owner].get("match_rules", [])
+	if rules.is_empty(): return
+	var lines := PackedStringArray()
+	for rule in rules: lines.append("【%s】%s" % [str(rule.source.definition.name), CardRuntime.rules_text(rule.source.definition)])
+	var chip := _small_button("%s · %d" % ["己方本局效果" if owner == me else "敌方本局效果", rules.size()], Rect2(46, 515 if owner == me else 481, 196, 31), func(): _inspect_field(rules[-1].source), "left")
+	chip.clip_text = true
+	chip.tooltip_text = ("己方" if owner == me else "对方") + "本局对局持续生效：\n" + "\n".join(lines)
 
 func _enemy_hand() -> void:
 	var other: Dictionary = state.players[1 - me]

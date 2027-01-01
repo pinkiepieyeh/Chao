@@ -1,6 +1,6 @@
 import {cardSeries} from './card_series.js';
 import {createHash} from 'node:crypto';
-import {compileCard,walkEffects} from './validation.js';
+import {compileCard,bodyEffects} from './validation.js';
 
 // A token keeps its identity across source-card revisions; no duplicate writable
 // registry is created. Old decks resolve the exact source revision they froze.
@@ -16,8 +16,8 @@ function materialize(state,parent,token) {
   if(!compiled){
     const library=parent.definition.tokens,expanded=parent.compiled_program.expanded_definition.tokens;
     const reachable=new Set();
-    const visit=id=>{if(reachable.has(id))return;reachable.add(id);const t=expanded.find(t=>t.token_id===id);for(const a of t?.abilities??[])for(const e of walkEffects(a.effects)){if(e.token_id)visit(e.token_id);if(e.on_kill_summon)visit(e.on_kill_summon);for(const id of e.token_ids??[])visit(id);if(e.op==='evolve')for(const t of expanded)if((t.kind??'unit')==='unit'&&t.cost!==undefined)visit(t.token_id);}};
-    for(const a of expanded.find(t=>t.token_id===token.token_id)?.abilities??[])for(const e of walkEffects(a.effects)){if(e.token_id)visit(e.token_id);if(e.on_kill_summon)visit(e.on_kill_summon);for(const id of e.token_ids??[])visit(id);if(e.op==='evolve')for(const t of expanded)if((t.kind??'unit')==='unit'&&t.cost!==undefined)visit(t.token_id);}
+    const visit=id=>{if(reachable.has(id))return;reachable.add(id);const t=expanded.find(t=>t.token_id===id);for(const e of bodyEffects(t)){if(e.token_id)visit(e.token_id);if(e.on_kill_summon)visit(e.on_kill_summon);for(const id of e.token_ids??[])visit(id);if(e.op==='evolve')for(const t of expanded)if((t.kind??'unit')==='unit'&&t.cost!==undefined)visit(t.token_id);}};
+    for(const e of bodyEffects(expanded.find(t=>t.token_id===token.token_id))){if(e.token_id)visit(e.token_id);if(e.on_kill_summon)visit(e.on_kill_summon);for(const id of e.token_ids??[])visit(id);if(e.op==='evolve')for(const t of expanded)if((t.kind??'unit')==='unit'&&t.cost!==undefined)visit(t.token_id);}
     const d=structuredClone(token);delete d.token_id;delete d.shared;
     d.kind??='unit';d.cost??=1;d.operation_cost??=d.kind==='unit'?1:0;d.abilities??=[];d.play_target??=null;d.flavor_text??='';
     if([parent.definition.veteran?.token_id,parent.definition.abnormality?.breach_token].includes(token.token_id))for(const key of ['sin','rarity'])if(!Object.hasOwn(d,key)&&Object.hasOwn(parent.definition,key))d[key]=parent.definition[key];

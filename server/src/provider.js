@@ -1,6 +1,6 @@
 import {freezeReferenceTemplates} from './card_references.js';
 import {expandComponents} from './mechanism_components.js';
-import {fieldRules, premiseRules, diagnosticRules, mechanics0910, mechanics0911, mechanics0110, mechanics0120, mechanics0130, mechanics0140, mechanics0150, mechanics0160, media0170, mechanics0180, mechanics0202, mechanics0205, mechanics0206, mechanics0207} from './rule_capabilities.js';
+import {fieldRules, premiseRules, diagnosticRules, mechanics0910, mechanics0911, mechanics0110, mechanics0120, mechanics0130, mechanics0140, mechanics0150, mechanics0160, media0170, mechanics0180, mechanics0202, mechanics0205, mechanics0206, mechanics0207, mechanics0208} from './rule_capabilities.js';
 import {readFileSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {ApiError, strictParse, canonical} from './codec.js';
@@ -17,7 +17,7 @@ const newRules = readFileSync(new URL("DIAGNOSTICS_0_8_33.md",docsURL),"utf8");
 const killRules = readFileSync(new URL('DIAGNOSTICS_0_8_37.md',docsURL),'utf8');
 const followupRules = readFileSync(new URL('DIAGNOSTICS_0_8_41.md',docsURL),'utf8')+'\n'+readFileSync(new URL('DIAGNOSTICS_0_8_42.md',docsURL),'utf8')+'\n'+readFileSync(new URL('DIAGNOSTICS_0_8_43.md',docsURL),'utf8')+'\n'+readFileSync(new URL('CARD_LANGUAGE_0_8_44.md',docsURL),'utf8')+'\n'+readFileSync(new URL('DIAGNOSTICS_0_8_48.md',docsURL),'utf8')+'\n'+readFileSync(new URL('DIAGNOSTICS_0_8_50.md',docsURL),'utf8')+'\n'+readFileSync(new URL('DIAGNOSTICS_0_8_51.md',docsURL),'utf8')+'\n'+readFileSync(new URL('DIAGNOSTICS_0_8_52.md',docsURL),'utf8')+'\n'+readFileSync(new URL('DIAGNOSTICS_0_8_54.md',docsURL),'utf8')+'\n'+readFileSync(new URL('DIAGNOSTICS_0_8_55.md',docsURL),'utf8')+'\n'+readFileSync(new URL('DIAGNOSTICS_0_8_56.md',docsURL),'utf8')+'\n'+readFileSync(new URL('DIAGNOSTICS_0_8_57.md',docsURL),'utf8')+'\n'+readFileSync(new URL('DIAGNOSTICS_0_8_58.md',docsURL),'utf8')+'\n'+readFileSync(new URL('DIAGNOSTICS_0_8_61.md',docsURL),'utf8')+'\n'+readFileSync(new URL('DIAGNOSTICS_0_8_62.md',docsURL),'utf8')+'\n'+readFileSync(new URL('DIAGNOSTICS_0_8_63.md',docsURL),'utf8');
 const conciseRules = readFileSync(new URL('CONCISE_RULES.md',docsURL),'utf8');
-const summary = readFileSync(new URL("DIAGNOSTICS_0_8_31.md",docsURL),"utf8") + "\n" + selectionRules + "\n" + rulesSummary + "\n" + fieldRules + "\n" + premiseRules + "\n" + diagnosticRules + mechanics0910 + mechanics0911 + mechanics0110 + mechanics0120 + mechanics0130 + mechanics0140 + mechanics0150 + mechanics0160 + media0170 + mechanics0180 + mechanics0202 + mechanics0205 + mechanics0206 + mechanics0207 + "\n" + compositionRules + "\n" + readFileSync(new URL("CUSTOM_STACKS.md",docsURL),"utf8")+"\n"+newRules+"\n"+readFileSync(new URL("DIAGNOSTICS_0_8_34.md",docsURL),"utf8");
+const summary = readFileSync(new URL("DIAGNOSTICS_0_8_31.md",docsURL),"utf8") + "\n" + selectionRules + "\n" + rulesSummary + "\n" + fieldRules + "\n" + premiseRules + "\n" + diagnosticRules + mechanics0910 + mechanics0911 + mechanics0110 + mechanics0120 + mechanics0130 + mechanics0140 + mechanics0150 + mechanics0160 + media0170 + mechanics0180 + mechanics0202 + mechanics0205 + mechanics0206 + mechanics0207 + mechanics0208 + "\n" + compositionRules + "\n" + readFileSync(new URL("CUSTOM_STACKS.md",docsURL),"utf8")+"\n"+newRules+"\n"+readFileSync(new URL("DIAGNOSTICS_0_8_34.md",docsURL),"utf8");
 // Keep the complete contract while sharing repeated schema fragments in model input.
 // Validation still uses the original schemas; local refs retain their original root.
 export function promptSchema(schema) {
@@ -34,15 +34,17 @@ export function promptSchema(schema) {
   // Existing #/definitions references keep their original targets.
   const result=visit(schema,true);result.$defs={...result.$defs,...shared};return JSON.stringify(result);
 }
+// A guard against a runaway keyword catalogue, before the fixed notes are appended; the rules themselves come close to 205 KB.
+const PROMPT_BYTES = 220000;
 export function makePrompt(kind, catalog, blueprint = null) {
   if (kind === 'mechanism-review') {
     const prompt = readFileSync(new URL('MECHANISM_REVIEW_PROMPT.md', docsURL), 'utf8') + '\nMECHANISM_REVIEW_SCHEMA:\n' + JSON.stringify(schemas['mechanism-review']) + '\nRULES_LANGUAGE_SUMMARY:\n' + summary + '\n已登记词条目录:\n' + JSON.stringify(catalog);
-    if (Buffer.byteLength(prompt)>200000) throw new ApiError('INPUT_TOO_LONG','词条目录超过支持限制。',413);
+    if (Buffer.byteLength(prompt)>PROMPT_BYTES) throw new ApiError('INPUT_TOO_LONG','词条目录超过支持限制。',413);
     return prompt+'\n'+killRules+'\n'+conciseRules+'\n'+followupRules+'\n当 card_blueprint.effect_mode=replace 时，玩家已明确选择修改现有效果：允许按本次要求替换、修改或删除已有 abilities，不受上面追加模式的已有能力只读约定限制；复述完整修改后的规则，并保留未要求修改的效果。基础属性、已有词条和衍生卡基础配置仍只读；replace 可修改衍生 abilities/play_target，append 可补齐空白衍生效果。';
   }
   const values = {CARD_SCHEMA_JSON: promptSchema(schemas.card), GENERATION_SCHEMA_JSON: JSON.stringify(schemas.generation), KEYWORD_SCHEMA_JSON: promptSchema(schemas.keyword), KEYWORD_GENERATION_SCHEMA_JSON: JSON.stringify(schemas['keyword-generation']), KEYWORD_CATALOG_JSON: JSON.stringify(catalog), RULES_LANGUAGE_SUMMARY: summary};
   let prompt = (kind === 'card' ? templates[0] : templates[1]).replace(/\{\{([A-Z_]+)\}\}/g, (_, key) => values[key] ?? `{{${key}}}`);
-  if (/\{\{[A-Z_]+\}\}/.test(prompt) || Buffer.byteLength(prompt) > 200000) throw new ApiError('INVALID_REQUEST', '服务端提示词或词条目录超过支持限制。', 500);
+  if (/\{\{[A-Z_]+\}\}/.test(prompt) || Buffer.byteLength(prompt) > PROMPT_BYTES) throw new ApiError('INVALID_REQUEST', '服务端提示词或词条目录超过支持限制。', 500);
   prompt += '\n'+killRules+'\n'+conciseRules+'\n'+followupRules;
   if (kind !== 'card' || !blueprint) return prompt;
   prompt += '\n卡面描述 display_text 由玩家手写，仅用于展示，不从该字段推断或修改机制，不自动填写或改写它。\n固定衍生卡协议：card_blueprint.tokens 中的单位、指令和反制由服务器原样保留。card.tokens 默认只填写本次新增的模板；已有衍生卡若包含待填的 configurable 词条 abilities:[]，可以返回该模板补齐这些空槽，其余字段必须保持原样。空白衍生指令/反制的abilities:[]可以补齐，play_target也可随之填写；其他基础字段仍只读。没有新增或待补齐时返回 []。引用已有衍生卡时，summon/create_card 使用其准确 token_id，不要为同名卡另建 ID，除补齐空槽或 replace 修改效果外，不回填或改写已有模板。';
